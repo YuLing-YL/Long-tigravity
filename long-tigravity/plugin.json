@@ -1,0 +1,18 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "long-tigravity",
+  "displayName": "Long-tigravity",
+  "version": "1.0.0",
+  "description": "Long-tigravity — Animated desktop pet floating over Antigravity with live model quota rings, right-click controls, usage trends, and smart alerts.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Long-tigravity 悬浮在 Antigravity 上的桌面小宠",
+    "查看我当前的 Antigravity 剩余额度和消耗趋势",
+    "关闭 Long-tigravity 桌面悬浮窗"
+  ],
+  "author": {
+    "name": "yuling"
+  },
+  "license": "MIT",
+  "keywords": ["antigravity", "quota", "pet", "hud", "long-tigravity", "monitor"]
+}
