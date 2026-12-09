@@ -15,7 +15,7 @@
 - **系统**：Windows 10 / 11（自带 Edge WebView2 运行时）
 - **悬浮窗编译 / 预编译（二选一）**：
   - 安装 `.NET 8+ SDK`（`winget install Microsoft.DotNet.SDK.8`），本机直接源码编译 `quota-hud.exe`
-  - 或不装 SDK，直接运行 `.\install.ps1` 自动从 GitHub Release 下载预编译自包含单文件 `quota-hud-win-{x64,arm64}.exe`（若尚未发布 Release，也会先完成侧边栏版安装）
+  - 或不装 SDK，直接运行 `powershell -ExecutionPolicy Bypass -File .\install.ps1` 自动从 GitHub Release 下载预编译自包含单文件 `quota-hud-win-{x64,arm64}.exe`（若尚未发布 Release，也会先完成侧边栏版安装）
 
 ## 2. 安装方式
 
@@ -24,7 +24,7 @@
 复制以下内容粘贴给 Antigravity：
 
 ```text
-请帮我从 <你的 GitHub 仓库地址> 安装并启用 Long-tigravity 插件：克隆仓库后，macOS 运行 ./install.sh、Windows 运行 .\install.ps1 构建并挂载插件，执行 agy plugin validate --strict 校验，然后帮我打开桌面悬浮窗。
+请帮我从 <你的 GitHub 仓库地址> 安装并启用 Long-tigravity 插件：克隆仓库后，macOS 运行 chmod +x install.sh && ./install.sh、Windows 运行 powershell -ExecutionPolicy Bypass -File .\install.ps1 构建并挂载插件，如有 agy 则执行 agy plugin validate --strict 校验，完成后告诉我重启 Antigravity 再用 /quota-hud 启动悬浮窗。
 ```
 
 ### 方式 B：macOS 终端一键安装
@@ -46,8 +46,10 @@ chmod +x install.sh && ./install.sh
 ```powershell
 git clone <你的 GitHub 仓库地址>
 cd <仓库目录>
-.\install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
+
+> 安装完成后请重启一次 Antigravity 以加载新挂载的插件，随后即可输入 `/quota-hud` 或 `/check-quota`。
 
 `install.ps1` 会自动完成智能回退流程：
 1. `npm install` 安装依赖

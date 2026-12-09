@@ -10,7 +10,7 @@
 
 Copy and send this single sentence to your **Google Antigravity** chat (replace `<REPO_URL>` with your GitHub repository URL) and Antigravity will detect your OS and install everything automatically:
 
-> Please install and enable the **Long-tigravity** Antigravity plugin from `<REPO_URL>`: clone the repo, run `./install.sh` on macOS or `.\install.ps1` on Windows to build and mount it, verify with `agy plugin validate --strict` if `agy` is available, and open the floating HUD for me.
+> Please install and enable the **Long-tigravity** Antigravity plugin from `<REPO_URL>`: clone the repo, run `chmod +x install.sh && ./install.sh` on macOS or `powershell -ExecutionPolicy Bypass -File .\install.ps1` on Windows to build and mount it, verify with `agy plugin validate --strict` if `agy` is available, and remind me to restart Antigravity so I can run `/quota-hud`.
 
 Or run manually after cloning:
 
@@ -21,10 +21,10 @@ chmod +x install.sh && ./install.sh
 
 **Windows (PowerShell):**
 ```powershell
-.\install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Then type `/quota-hud` inside Antigravity to wake up your desktop pet.
+After installation, restart Antigravity once and type `/quota-hud` to wake up your desktop pet.
 
 ---
 

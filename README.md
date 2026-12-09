@@ -10,7 +10,7 @@
 
 不需要自己敲命令，直接把下面这句话发给你的 **Google Antigravity** 对话框即可根据当前系统（macOS 或 Windows）自动克隆、构建并完成安装（将 `<仓库地址>` 替换为你的 GitHub 仓库 URL）：
 
-> 请帮我从 `<仓库地址>` 安装并启用 **Long-tigravity** Antigravity 插件：克隆仓库后，macOS 运行 `./install.sh`、Windows 运行 `.\install.ps1` 完成构建与挂载，如提供 `agy` 则调用 `agy plugin validate --strict` 校验，然后帮我启动悬浮窗。
+> 请帮我从 `<仓库地址>` 安装并启用 **Long-tigravity** Antigravity 插件：克隆仓库后，macOS 运行 `chmod +x install.sh && ./install.sh`、Windows 运行 `powershell -ExecutionPolicy Bypass -File .\install.ps1` 完成构建与挂载；如有 `agy` 则运行 `agy plugin validate --strict` 校验，完成后告诉我重启 Antigravity 即可用 `/quota-hud` 启动悬浮窗。
 
 如果已经在本地克隆本仓库，也可以直接执行：
 
@@ -21,10 +21,10 @@ chmod +x install.sh && ./install.sh
 
 **Windows (PowerShell):**
 ```powershell
-.\install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-安装完成后，在 Antigravity 中发送 `/quota-hud` 即可唤醒桌面小宠。
+安装完成后重启一次 Antigravity，再在对话框中发送 `/quota-hud` 即可唤醒桌面小宠。
 
 ---
 
