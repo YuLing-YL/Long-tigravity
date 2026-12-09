@@ -8,9 +8,11 @@
 
 ## One-Sentence Install (Send to Antigravity)
 
-Copy and send this single sentence to your **Google Antigravity** chat (replace `<REPO_URL>` with your GitHub repository URL) and Antigravity will detect your OS and install everything automatically:
+Copy and send this single sentence to your **Google Antigravity** chat and Antigravity will detect your OS and install everything automatically:
 
-> Please install and enable the **Long-tigravity** Antigravity plugin from `<REPO_URL>`: clone the repo, run `chmod +x install.sh && ./install.sh` on macOS or `powershell -ExecutionPolicy Bypass -File .\install.ps1` on Windows to build and mount it, verify with `agy plugin validate --strict` if `agy` is available, and remind me to restart Antigravity so I can run `/quota-hud`.
+```text
+Please install and enable the Long-tigravity Antigravity plugin from https://github.com/YuLing-YL/Long-tigravity: clone the repo, run `chmod +x install.sh && ./install.sh` on macOS or `powershell -ExecutionPolicy Bypass -File .\install.ps1` on Windows to build and mount it, verify with `agy plugin validate --strict` if `agy` is available, and remind me to restart Antigravity so I can run `/quota-hud`.
+```
 
 Or run manually after cloning:
 

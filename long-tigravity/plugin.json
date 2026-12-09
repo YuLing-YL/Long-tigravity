@@ -11,8 +11,10 @@
     "关闭 Long-tigravity 桌面悬浮窗"
   ],
   "author": {
-    "name": "yuling"
+    "name": "YuLing-YL"
   },
+  "homepage": "https://github.com/YuLing-YL/Long-tigravity",
+  "repository": "https://github.com/YuLing-YL/Long-tigravity",
   "license": "MIT",
   "keywords": ["antigravity", "quota", "pet", "hud", "long-tigravity", "monitor"]
 }

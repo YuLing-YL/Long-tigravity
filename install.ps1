@@ -85,19 +85,19 @@ try {
                 }
             }
 
-            if (-not [string]::IsNullOrWhiteSpace($resolvedRepo)) {
-                $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
-                $assetName = if ($arch -ieq "Arm64") { "quota-hud-win-arm64.exe" } else { "quota-hud-win-x64.exe" }
-                $downloadUrl = "https://github.com/$resolvedRepo/releases/latest/download/$assetName"
-                Write-Host "==> Downloading prebuilt floating HUD ($assetName) from $resolvedRepo..."
-                try {
-                    Invoke-WebRequest -Uri $downloadUrl -OutFile $hudExePath -UseBasicParsing -ErrorAction Stop
-                    Write-Host "==> Downloaded $hudExePath"
-                } catch {
-                    Write-Warning "Could not download prebuilt HUD from $downloadUrl ($($_.Exception.Message))."
-                }
-            } else {
-                Write-Warning "GitHub repository slug unknown; skipping prebuilt quota-hud.exe download (pass -Repo owner/name to enable)."
+            if ([string]::IsNullOrWhiteSpace($resolvedRepo)) {
+                $resolvedRepo = "YuLing-YL/Long-tigravity"
+            }
+
+            $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+            $assetName = if ($arch -ieq "Arm64") { "quota-hud-win-arm64.exe" } else { "quota-hud-win-x64.exe" }
+            $downloadUrl = "https://github.com/$resolvedRepo/releases/latest/download/$assetName"
+            Write-Host "==> Downloading prebuilt floating HUD ($assetName) from $resolvedRepo..."
+            try {
+                Invoke-WebRequest -Uri $downloadUrl -OutFile $hudExePath -UseBasicParsing -ErrorAction Stop
+                Write-Host "==> Downloaded $hudExePath"
+            } catch {
+                Write-Warning "Could not download prebuilt HUD from $downloadUrl ($($_.Exception.Message))."
             }
         }
 

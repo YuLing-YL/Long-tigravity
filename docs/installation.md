@@ -24,14 +24,14 @@
 复制以下内容粘贴给 Antigravity：
 
 ```text
-请帮我从 <你的 GitHub 仓库地址> 安装并启用 Long-tigravity 插件：克隆仓库后，macOS 运行 chmod +x install.sh && ./install.sh、Windows 运行 powershell -ExecutionPolicy Bypass -File .\install.ps1 构建并挂载插件，如有 agy 则执行 agy plugin validate --strict 校验，完成后告诉我重启 Antigravity 再用 /quota-hud 启动悬浮窗。
+请帮我从 https://github.com/YuLing-YL/Long-tigravity 安装并启用 Long-tigravity 插件：克隆仓库后，macOS 运行 chmod +x install.sh && ./install.sh、Windows 运行 powershell -ExecutionPolicy Bypass -File .\install.ps1 构建并挂载插件，如有 agy 则执行 agy plugin validate --strict 校验，完成后告诉我重启 Antigravity 再用 /quota-hud 启动悬浮窗。
 ```
 
 ### 方式 B：macOS 终端一键安装
 
 ```bash
-git clone <你的 GitHub 仓库地址>
-cd <仓库目录>
+git clone https://github.com/YuLing-YL/Long-tigravity.git
+cd Long-tigravity
 chmod +x install.sh && ./install.sh
 ```
 
@@ -44,8 +44,8 @@ chmod +x install.sh && ./install.sh
 ### 方式 C：Windows PowerShell 一键安装
 
 ```powershell
-git clone <你的 GitHub 仓库地址>
-cd <仓库目录>
+git clone https://github.com/YuLing-YL/Long-tigravity.git
+cd Long-tigravity
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
@@ -58,7 +58,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 4. 优先免管理员权限创建 **NTFS Junction** 挂载 `%USERPROFILE%\.gemini\config\plugins\long-tigravity -> <repo>\long-tigravity`（如跨盘或非 NTFS 失败则自动回退为复制目录）
 
 > **常用可选参数**：
-> - `.\install.ps1 -Repo owner/repo`：手动指定下载 Release 的 GitHub 仓库
+> - `.\install.ps1 -Repo YuLing-YL/Long-tigravity`：手动指定下载 Release 的 GitHub 仓库
 > - `.\install.ps1 -ForceCopy`：跳过 Junction，直接复制插件目录
 > - `.\install.ps1 -SkipReleaseDownload`：离线或纯源码模式，跳过预编译二进制下载
 
