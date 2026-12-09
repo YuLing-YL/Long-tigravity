@@ -1,0 +1,902 @@
+import Cocoa
+import WebKit
+
+struct HudConfig {
+  var htmlPath: String = ""
+  var fetcherPath: String = ""
+  var nodePath: String = "/usr/local/bin/node"
+  var pidFilePath: String = ""
+  var activityFilePath: String = ""
+  var stateFilePath: String = ""
+  var refreshSec: TimeInterval = 300
+  var workingRefreshSec: TimeInterval = 30
+  var targetBundleId: String = "com.google.antigravity"
+
+  static func parse(args: [String]) -> HudConfig {
+    var cfg = HudConfig()
+    let defaultDataDir = "\(NSHomeDirectory())/.gemini/antigravity/plugin_data/long-tigravity"
+    cfg.activityFilePath = "\(defaultDataDir)/activity.json"
+    cfg.stateFilePath = "\(defaultDataDir)/hud-state.json"
+
+    var i = 1
+    while i < args.count {
+      let arg = args[i]
+      let next: String? = (i + 1 < args.count) ? args[i + 1] : nil
+      switch arg {
+      case "--html":
+        if let v = next { cfg.htmlPath = v; i += 1 }
+      case "--fetcher":
+        if let v = next { cfg.fetcherPath = v; i += 1 }
+      case "--node":
+        if let v = next { cfg.nodePath = v; i += 1 }
+      case "--pid-file":
+        if let v = next { cfg.pidFilePath = v; i += 1 }
+      case "--activity-file":
+        if let v = next { cfg.activityFilePath = v; i += 1 }
+      case "--state-file":
+        if let v = next { cfg.stateFilePath = v; i += 1 }
+      case "--refresh-sec":
+        if let v = next, let sec = TimeInterval(v), sec >= 30 { cfg.refreshSec = sec; i += 1 }
+      case "--working-refresh-sec":
+        if let v = next, let sec = TimeInterval(v), sec >= 10 { cfg.workingRefreshSec = sec; i += 1 }
+      case "--target-bundle-id":
+        if let v = next { cfg.targetBundleId = v; i += 1 }
+      default:
+        break
+      }
+      i += 1
+    }
+    return cfg
+  }
+}
+
+final class FloatingPanel: NSPanel {
+  override var canBecomeKey: Bool { false }
+  override var canBecomeMain: Bool { false }
+}
+
+final class HudWebView: WKWebView {
+  private var trackingArea: NSTrackingArea?
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let existing = trackingArea {
+      removeTrackingArea(existing)
+    }
+    let area = NSTrackingArea(
+      rect: bounds,
+      options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+      owner: self,
+      userInfo: nil
+    )
+    addTrackingArea(area)
+    trackingArea = area
+  }
+}
+
+@MainActor
+final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate {
+  private let config: HudConfig
+  private var panel: FloatingPanel!
+  private var webView: HudWebView!
+  private var refreshTimer: Timer?
+  private var activityTimer: Timer?
+  private var doneRevertTimer: Timer?
+  private var sigTermSource: DispatchSourceSignal?
+  private var sigIntSource: DispatchSourceSignal?
+
+  private var isPinned = false
+  private var isDemoWorking = false
+  private var isPaused = false
+  private var notificationsEnabled = true
+  private var hudScale: Double = 1.0
+  private var alertedLowBuckets = Set<String>()
+
+  private var isFetching = false
+  private var isPollingActivity = false
+  private var pendingTaskEndRefresh = false
+  private var lastFetchDate: Date?
+  private let minCooldownSec: TimeInterval = 10
+  private let taskEndDebounceSec: TimeInterval = 4.0
+
+  private var petState: String = "idle"
+  private var activeRunCount: Int = 0
+
+  private var dragMonitor: Any?
+  private var contextMenuMonitor: Any?
+  private var hoverLocalMonitor: Any?
+  private var hoverGlobalMonitor: Any?
+  private var wasPointerInside = false
+  private var lastPointerCheckTime: TimeInterval = 0
+  private var lastSentPointerX: Int = -999
+  private var lastSentPointerY: Int = -999
+  private var pendingDrag = false
+  private var isDragging = false
+  private var dragInitialMouse: NSPoint = .zero
+  private var dragInitialOrigin: NSPoint = .zero
+  private var dragLastMouseX: CGFloat = 0
+  private var lastDragVelocityTime: TimeInterval = 0
+
+  init(config: HudConfig) {
+    self.config = config
+    let defaults = UserDefaults.standard
+    let savedScale = defaults.object(forKey: "LongTigravityHudScale") != nil
+      ? defaults.double(forKey: "LongTigravityHudScale")
+      : 1.0
+    if [0.8, 1.0, 1.25].contains(savedScale) {
+      self.hudScale = savedScale
+    }
+    self.isPaused = defaults.bool(forKey: "LongTigravityHudPaused")
+    if defaults.object(forKey: "LongTigravityHudAlerts") != nil {
+      self.notificationsEnabled = defaults.bool(forKey: "LongTigravityHudAlerts")
+    }
+    super.init()
+  }
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    NSApp.setActivationPolicy(.accessory)
+    writePidFile()
+    setupSignalHandlers()
+    setupPanel()
+    setupDragMonitor()
+    setupContextMenuMonitor()
+    setupHoverMonitors()
+    setupWorkspaceObserver()
+    loadHtml()
+
+    syncVisibility(with: NSWorkspace.shared.frontmostApplication)
+    triggerFetch(force: true)
+    pollActivity()
+
+    refreshTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        self?.checkScheduledRefresh()
+      }
+    }
+
+    activityTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        if self.panel.isVisible {
+          self.pollActivity()
+        }
+      }
+    }
+  }
+
+  func applicationWillTerminate(_ notification: Notification) {
+    if let monitor = dragMonitor {
+      NSEvent.removeMonitor(monitor)
+      dragMonitor = nil
+    }
+    if let monitor = contextMenuMonitor {
+      NSEvent.removeMonitor(monitor)
+      contextMenuMonitor = nil
+    }
+    if let monitor = hoverLocalMonitor {
+      NSEvent.removeMonitor(monitor)
+      hoverLocalMonitor = nil
+    }
+    if let monitor = hoverGlobalMonitor {
+      NSEvent.removeMonitor(monitor)
+      hoverGlobalMonitor = nil
+    }
+    refreshTimer?.invalidate()
+    activityTimer?.invalidate()
+    doneRevertTimer?.invalidate()
+    removePidFile()
+  }
+
+  private func setupSignalHandlers() {
+    signal(SIGTERM, SIG_IGN)
+    signal(SIGINT, SIG_IGN)
+
+    let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    term.setEventHandler { NSApp.terminate(nil) }
+    term.resume()
+    sigTermSource = term
+
+    let intr = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+    intr.setEventHandler { NSApp.terminate(nil) }
+    intr.resume()
+    sigIntSource = intr
+  }
+
+  private func writePidFile() {
+    guard !config.pidFilePath.isEmpty else { return }
+    let url = URL(fileURLWithPath: config.pidFilePath)
+    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? "\(ProcessInfo.processInfo.processIdentifier)\n".write(to: url, atomically: true, encoding: .utf8)
+  }
+
+  private func removePidFile() {
+    guard !config.pidFilePath.isEmpty else { return }
+    try? FileManager.default.removeItem(atPath: config.pidFilePath)
+  }
+
+  private func writeDesiredOpen(_ desiredOpen: Bool) {
+    guard !config.stateFilePath.isEmpty else { return }
+    let url = URL(fileURLWithPath: config.stateFilePath)
+    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let iso = ISO8601DateFormatter().string(from: Date())
+    let json = "{\"desiredOpen\":\(desiredOpen ? "true" : "false"),\"updatedAt\":\"\(iso)\"}\n"
+    try? json.write(to: url, atomically: true, encoding: .utf8)
+  }
+
+  private func setupPanel() {
+    let initialWidth: CGFloat = round(144.0 * CGFloat(hudScale))
+    let initialHeight: CGFloat = round(172.0 * CGFloat(hudScale))
+    let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+    let defaults = UserDefaults.standard
+    let originX: CGFloat
+    let originY: CGFloat
+    if defaults.object(forKey: "LongTigravityOriginX") != nil,
+       defaults.object(forKey: "LongTigravityOriginY") != nil {
+      originX = CGFloat(defaults.double(forKey: "LongTigravityOriginX"))
+      originY = CGFloat(defaults.double(forKey: "LongTigravityOriginY"))
+    } else if defaults.object(forKey: "QuotaHudOriginX") != nil,
+              defaults.object(forKey: "QuotaHudOriginY") != nil {
+      originX = CGFloat(defaults.double(forKey: "QuotaHudOriginX"))
+      originY = CGFloat(defaults.double(forKey: "QuotaHudOriginY"))
+    } else {
+      originX = screenFrame.maxX - initialWidth - 20
+      originY = screenFrame.maxY - initialHeight - 56
+    }
+
+    let rect = NSRect(x: originX, y: originY, width: initialWidth, height: initialHeight)
+    panel = FloatingPanel(
+      contentRect: rect,
+      styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered,
+      defer: false
+    )
+    panel.level = .floating
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = false
+    panel.acceptsMouseMovedEvents = true
+    panel.ignoresMouseEvents = false
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+    panel.hidesOnDeactivate = false
+
+    let wkConfig = WKWebViewConfiguration()
+    wkConfig.userContentController.add(self, name: "hud")
+    webView = HudWebView(frame: NSRect(origin: .zero, size: rect.size), configuration: wkConfig)
+    webView.autoresizingMask = [.width, .height]
+    webView.navigationDelegate = self
+    webView.setValue(false, forKey: "drawsBackground")
+
+    panel.contentView = webView
+  }
+
+  private func loadHtml() {
+    let htmlURL = URL(fileURLWithPath: config.htmlPath)
+    if FileManager.default.fileExists(atPath: config.htmlPath),
+       let html = try? String(contentsOf: htmlURL, encoding: .utf8) {
+      webView.loadHTMLString(html, baseURL: htmlURL.deletingLastPathComponent())
+    } else {
+      webView.loadHTMLString(
+        "<html><body style='font-family:system-ui;padding:12px;background:rgba(24,24,28,.9);color:#fff;border-radius:12px'>未找到 hud.html，请先运行 npm run build</body></html>",
+        baseURL: nil
+      )
+    }
+  }
+
+  private func setupDragMonitor() {
+    dragMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+      guard let self, event.window === self.panel else { return event }
+      let frame = self.panel.frame
+
+      switch event.type {
+      case .leftMouseDown:
+        if event.modifierFlags.contains(.control) {
+          self.pendingDrag = false
+          self.isDragging = false
+          self.showContextMenu(with: event)
+          return nil
+        }
+        self.pendingDrag = true
+        self.isDragging = false
+        self.dragInitialMouse = NSEvent.mouseLocation
+        self.dragInitialOrigin = frame.origin
+        self.dragLastMouseX = self.dragInitialMouse.x
+        return event
+
+      case .leftMouseDragged:
+        guard self.pendingDrag else { return event }
+        let current = NSEvent.mouseLocation
+        let dx = current.x - self.dragInitialMouse.x
+        let dy = current.y - self.dragInitialMouse.y
+        if !self.isDragging && hypot(dx, dy) > 2.0 {
+          self.isDragging = true
+          self.dragLastMouseX = current.x
+          self.lastDragVelocityTime = ProcessInfo.processInfo.systemUptime
+          self.pushDragState(dragging: true)
+        }
+        if self.isDragging {
+          self.panel.setFrameOrigin(NSPoint(x: self.dragInitialOrigin.x + dx, y: self.dragInitialOrigin.y + dy))
+          let vx = current.x - self.dragLastMouseX
+          self.dragLastMouseX = current.x
+          let now = ProcessInfo.processInfo.systemUptime
+          if abs(vx) > 0.2 && (now - self.lastDragVelocityTime) >= 0.025 {
+            self.lastDragVelocityTime = now
+            self.pushDragVelocity(vx)
+          }
+          return nil
+        }
+        return event
+
+      case .leftMouseUp:
+        let wasDragging = self.isDragging
+        self.pendingDrag = false
+        self.isDragging = false
+        if wasDragging {
+          let origin = self.panel.frame.origin
+          UserDefaults.standard.set(Double(origin.x), forKey: "LongTigravityOriginX")
+          UserDefaults.standard.set(Double(origin.y), forKey: "LongTigravityOriginY")
+          self.pushDragState(dragging: false)
+          return nil
+        }
+        return event
+
+      default:
+        return event
+      }
+    }
+  }
+
+  private func setupContextMenuMonitor() {
+    contextMenuMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown]) { [weak self] event in
+      guard let self, event.window === self.panel else { return event }
+      self.pendingDrag = false
+      self.isDragging = false
+      self.showContextMenu(with: event)
+      return nil
+    }
+  }
+
+  private func showContextMenu(with event: NSEvent) {
+    let menu = NSMenu(title: "Long-tigravity")
+    menu.autoenablesItems = false
+
+    let refreshItem = NSMenuItem(
+      title: isFetching ? "正在刷新额度…" : "手动刷新额度",
+      action: #selector(menuRefresh),
+      keyEquivalent: ""
+    )
+    refreshItem.target = self
+    refreshItem.isEnabled = !isFetching
+    menu.addItem(refreshItem)
+
+    let sizeMenu = NSMenu(title: "悬浮窗大小")
+    for (title, tag, scaleVal) in [("小 (80%)", 80, 0.8), ("中 (100%)", 100, 1.0), ("大 (125%)", 125, 1.25)] {
+      let item = NSMenuItem(title: title, action: #selector(menuSelectScale(_:)), keyEquivalent: "")
+      item.target = self
+      item.tag = tag
+      item.state = abs(hudScale - scaleVal) < 0.05 ? .on : .off
+      sizeMenu.addItem(item)
+    }
+    let sizeParent = NSMenuItem(title: "悬浮窗大小", action: nil, keyEquivalent: "")
+    sizeParent.submenu = sizeMenu
+    menu.addItem(sizeParent)
+
+    let pinItem = NSMenuItem(title: "始终置顶", action: #selector(menuTogglePin), keyEquivalent: "")
+    pinItem.target = self
+    pinItem.state = isPinned ? .on : .off
+    menu.addItem(pinItem)
+
+    let pauseItem = NSMenuItem(title: "暂停动画（省电）", action: #selector(menuTogglePaused), keyEquivalent: "")
+    pauseItem.target = self
+    pauseItem.state = isPaused ? .on : .off
+    menu.addItem(pauseItem)
+
+    let alertsItem = NSMenuItem(title: "低额度系统提醒 (≤15%)", action: #selector(menuToggleAlerts), keyEquivalent: "")
+    alertsItem.target = self
+    alertsItem.state = notificationsEnabled ? .on : .off
+    menu.addItem(alertsItem)
+
+    let demoWorkItem = NSMenuItem(title: "试看工作动画", action: #selector(menuToggleDemoWork), keyEquivalent: "")
+    demoWorkItem.target = self
+    demoWorkItem.state = isDemoWorking ? .on : .off
+    menu.addItem(demoWorkItem)
+
+    menu.addItem(NSMenuItem.separator())
+
+    let closeItem = NSMenuItem(title: "关闭悬浮窗", action: #selector(menuClose), keyEquivalent: "")
+    closeItem.target = self
+    menu.addItem(closeItem)
+
+    NSMenu.popUpContextMenu(menu, with: event, for: webView)
+  }
+
+  @objc private func menuRefresh() {
+    triggerFetch(force: true)
+  }
+
+  @objc private func menuSelectScale(_ sender: NSMenuItem) {
+    let nextScale: Double
+    switch sender.tag {
+    case 80: nextScale = 0.8
+    case 125: nextScale = 1.25
+    default: nextScale = 1.0
+    }
+    hudScale = nextScale
+    UserDefaults.standard.set(nextScale, forKey: "LongTigravityHudScale")
+    pushHudScale()
+  }
+
+  @objc private func menuTogglePin() {
+    isPinned.toggle()
+    pushHudState(loading: isFetching, cooldownSec: 0)
+    syncVisibility(with: NSWorkspace.shared.frontmostApplication)
+  }
+
+  @objc private func menuTogglePaused() {
+    isPaused.toggle()
+    UserDefaults.standard.set(isPaused, forKey: "LongTigravityHudPaused")
+    pushHudPaused()
+  }
+
+  @objc private func menuToggleAlerts() {
+    notificationsEnabled.toggle()
+    UserDefaults.standard.set(notificationsEnabled, forKey: "LongTigravityHudAlerts")
+  }
+
+  @objc private func menuToggleDemoWork() {
+    isDemoWorking.toggle()
+    pushDemoWorkingState()
+  }
+
+  @objc private func menuClose() {
+    writeDesiredOpen(false)
+    NSApp.terminate(nil)
+  }
+
+  private func setupHoverMonitors() {
+    hoverLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseExited]) { [weak self] event in
+      self?.handlePointerMoved()
+      return event
+    }
+    hoverGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        self?.handlePointerMoved()
+      }
+    }
+  }
+
+  private func handlePointerMoved() {
+    guard panel.isVisible else {
+      if wasPointerInside {
+        wasPointerInside = false
+        lastSentPointerX = -1
+        lastSentPointerY = -1
+        webView.evaluateJavaScript("window.__setHostPointer && window.__setHostPointer(-1, -1);", completionHandler: nil)
+      }
+      return
+    }
+
+    let now = ProcessInfo.processInfo.systemUptime
+    if now - lastPointerCheckTime < 0.03 { return }
+    lastPointerCheckTime = now
+
+    let mouse = NSEvent.mouseLocation
+    let frame = panel.frame
+    if frame.contains(mouse) {
+      let ix = Int(round(mouse.x - frame.minX))
+      let iy = Int(round(frame.maxY - mouse.y))
+      if !wasPointerInside || ix != lastSentPointerX || iy != lastSentPointerY {
+        wasPointerInside = true
+        lastSentPointerX = ix
+        lastSentPointerY = iy
+        webView.evaluateJavaScript("window.__setHostPointer && window.__setHostPointer(\(ix), \(iy));", completionHandler: nil)
+      }
+    } else if wasPointerInside {
+      wasPointerInside = false
+      lastSentPointerX = -1
+      lastSentPointerY = -1
+      webView.evaluateJavaScript("window.__setHostPointer && window.__setHostPointer(-1, -1);", completionHandler: nil)
+    }
+  }
+
+  private func setupWorkspaceObserver() {
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didActivateApplicationNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] note in
+      let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+      Task { @MainActor [weak self] in
+        self?.handleAppActivated(app)
+      }
+    }
+  }
+
+  private func checkScheduledRefresh() {
+    guard panel.isVisible, !isFetching else { return }
+    let targetInterval = (activeRunCount > 0) ? config.workingRefreshSec : config.refreshSec
+    if let last = lastFetchDate {
+      if Date().timeIntervalSince(last) >= targetInterval {
+        triggerFetch(force: false)
+      }
+    } else {
+      triggerFetch(force: false)
+    }
+  }
+
+  private func handleAppActivated(_ app: NSRunningApplication?) {
+    syncVisibility(with: app)
+    if panel.isVisible {
+      pollActivity()
+      let targetInterval = (activeRunCount > 0) ? config.workingRefreshSec : config.refreshSec
+      if let last = lastFetchDate, Date().timeIntervalSince(last) >= targetInterval {
+        triggerFetch(force: false)
+      }
+    }
+  }
+
+  private func syncVisibility(with frontmostApp: NSRunningApplication?) {
+    if isPinned {
+      panel.orderFrontRegardless()
+      return
+    }
+    let frontId = frontmostApp?.bundleIdentifier ?? ""
+    let isSelf = frontmostApp?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+    if frontId == config.targetBundleId || isSelf {
+      panel.orderFrontRegardless()
+    } else {
+      panel.orderOut(nil)
+    }
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    pushHudScale()
+    pushHudPaused()
+    pushHudState(loading: isFetching, cooldownSec: 0)
+    pushDemoWorkingState()
+    pushPetState()
+  }
+
+  func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard let dict = message.body as? [String: Any],
+          let action = dict["action"] as? String else {
+      return
+    }
+
+    switch action {
+    case "resize":
+      if let heightNum = dict["height"] as? NSNumber {
+        let targetWidth = (dict["width"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? panel.frame.width
+        let targetHeight = max(116, min(320, CGFloat(heightNum.doubleValue)))
+        var frame = panel.frame
+        let topY = frame.maxY
+        frame.size.width = max(104, min(260, targetWidth))
+        frame.size.height = targetHeight
+        frame.origin.y = topY - targetHeight
+        panel.setFrame(frame, display: true)
+      }
+
+    case "refresh":
+      triggerFetch(force: true)
+
+    case "togglePin":
+      menuTogglePin()
+
+    case "close":
+      menuClose()
+
+    default:
+      break
+    }
+  }
+
+  private func pushHudScale() {
+    let js = "window.__setHudScale && window.__setHudScale(\(String(format: "%.2f", hudScale)));"
+    webView.evaluateJavaScript(js, completionHandler: nil)
+  }
+
+  private func pushHudPaused() {
+    let js = "window.__setHudPaused && window.__setHudPaused(\(isPaused ? "true" : "false"));"
+    webView.evaluateJavaScript(js, completionHandler: nil)
+  }
+
+  private func pushHudState(loading: Bool, cooldownSec: Int) {
+    let js = "window.__setHudState && window.__setHudState({pinned:\(isPinned ? "true" : "false"),loading:\(loading ? "true" : "false"),cooldownSec:\(cooldownSec)});"
+    webView.evaluateJavaScript(js, completionHandler: nil)
+  }
+
+  private func pushPetState() {
+    let js = "window.__setPetState && window.__setPetState('\(petState)', \(activeRunCount));"
+    webView.evaluateJavaScript(js, completionHandler: nil)
+  }
+
+  private func pushDemoWorkingState() {
+    let js = "window.__setDemoWorking && window.__setDemoWorking(\(isDemoWorking ? "true" : "false"));"
+    webView.evaluateJavaScript(js, completionHandler: nil)
+  }
+
+  private func pushDragState(dragging: Bool) {
+    let js = "window.__setPetDragging && window.__setPetDragging(\(dragging ? "true" : "false"));"
+    webView.evaluateJavaScript(js, completionHandler: nil)
+  }
+
+  private func pushDragVelocity(_ vx: CGFloat) {
+    let formatted = String(format: "%.2f", vx)
+    let js = "window.__setPetDragVelocity && window.__setPetDragVelocity(\(formatted));"
+    webView.evaluateJavaScript(js, completionHandler: nil)
+  }
+
+  private func pushQuotaJson(_ jsonText: String) {
+    let b64 = Data(jsonText.utf8).base64EncodedString()
+    let js = "window.__applyBase64Quota && window.__applyBase64Quota('\(b64)');"
+    webView.evaluateJavaScript(js, completionHandler: nil)
+    checkLowQuotaNotifications(jsonText)
+  }
+
+  private func checkLowQuotaNotifications(_ jsonText: String) {
+    guard notificationsEnabled,
+          let data = jsonText.data(using: .utf8),
+          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          (root["status"] as? String) == "ok",
+          let quotas = root["quotas"] as? [[String: Any]] else {
+      return
+    }
+
+    for bucket in quotas {
+      guard let id = bucket["id"] as? String,
+            let pct = bucket["remainingPercent"] as? Double else {
+        continue
+      }
+      let resetAt = (bucket["resetAt"] as? String) ?? ""
+      let alertKey = "\(id)|\(resetAt)"
+
+      if pct <= 15.0 {
+        if !alertedLowBuckets.contains(alertKey) {
+          alertedLowBuckets.insert(alertKey)
+          let group = (bucket["group"] as? String) ?? id
+          let win = (bucket["window"] as? String) ?? ""
+          let pctText = pct.rounded() == pct ? "\(Int(pct))%" : String(format: "%.1f%%", pct)
+          let body = "\(group) \(win) 仅剩 \(pctText)，请留意额度消耗。"
+          HudController.postSystemNotification(title: "Long-tigravity 额度预警", message: body)
+        }
+      } else if pct > 20.0 {
+        alertedLowBuckets = alertedLowBuckets.filter { !$0.hasPrefix("\(id)|") }
+      }
+    }
+  }
+
+  nonisolated private static func postSystemNotification(title: String, message: String) {
+    func escapeAppleScript(_ s: String) -> String {
+      return s
+        .replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "\"", with: "\\\"")
+    }
+    let script = "display notification \"\(escapeAppleScript(message))\" with title \"\(escapeAppleScript(title))\""
+    DispatchQueue.global(qos: .utility).async {
+      let proc = Process()
+      proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+      proc.arguments = ["-e", script]
+      proc.standardOutput = Pipe()
+      proc.standardError = Pipe()
+      try? proc.run()
+    }
+  }
+
+  private func updatePetState(runningCount: Int) {
+    let prevState = petState
+    let prevCount = activeRunCount
+    activeRunCount = runningCount
+    let nextState = runningCount > 0 ? "working" : "idle"
+    if prevState != nextState || prevCount != runningCount {
+      petState = nextState
+      pushPetState()
+      if prevState == "working" && nextState == "idle" {
+        if isFetching {
+          pendingTaskEndRefresh = true
+        } else if let last = lastFetchDate {
+          if Date().timeIntervalSince(last) >= taskEndDebounceSec {
+            triggerFetch(force: false)
+          }
+        } else {
+          triggerFetch(force: false)
+        }
+      }
+    }
+  }
+
+  private func pollActivity() {
+    if isPollingActivity { return }
+    isPollingActivity = true
+
+    let env = ProcessInfo.processInfo.environment
+    let envLsAddress = env["ANTIGRAVITY_LS_ADDRESS"] ?? ""
+    let envCsrfToken = env["ANTIGRAVITY_CSRF_TOKEN"] ?? ""
+    let activityFile = config.activityFilePath
+
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      let count = HudController.checkActiveTaskCount(
+        envLsAddress: envLsAddress,
+        envCsrfToken: envCsrfToken,
+        activityFilePath: activityFile
+      )
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.isPollingActivity = false
+        self.updatePetState(runningCount: count)
+      }
+    }
+  }
+
+  nonisolated private static func checkActiveTaskCount(
+    envLsAddress: String,
+    envCsrfToken: String,
+    activityFilePath: String
+  ) -> Int {
+    let fileState = readActivityFileState(activityFilePath)
+    let lsAddress = !fileState.lsAddress.isEmpty ? fileState.lsAddress : envLsAddress
+    let csrfToken = !fileState.csrfToken.isEmpty ? fileState.csrfToken : envCsrfToken
+
+    if !lsAddress.isEmpty, !csrfToken.isEmpty,
+       let lsCount = queryConversationService(lsAddress: lsAddress, csrfToken: csrfToken) {
+      return lsCount
+    }
+    return fileState.activeCount
+  }
+
+  nonisolated private static func queryConversationService(lsAddress: String, csrfToken: String) -> Int? {
+    guard let url = URL(string: "http://\(lsAddress)/product.v1.ConversationService/ListConversations") else {
+      return nil
+    }
+    var req = URLRequest(url: url, timeoutInterval: 1.5)
+    req.httpMethod = "POST"
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.setValue("1", forHTTPHeaderField: "Connect-Protocol-Version")
+    req.setValue(csrfToken, forHTTPHeaderField: "x-antigravity-csrf-token")
+    req.httpBody = Data("{\"pageSize\":10,\"includeArchived\":false}".utf8)
+
+    let sem = DispatchSemaphore(value: 0)
+    final class Box: @unchecked Sendable {
+      var data: Data?
+      var ok = false
+    }
+    let box = Box()
+
+    URLSession.shared.dataTask(with: req) { data, response, error in
+      if error == nil, let http = response as? HTTPURLResponse, http.statusCode == 200 {
+        box.data = data
+        box.ok = true
+      }
+      sem.signal()
+    }.resume()
+
+    if sem.wait(timeout: .now() + 1.8) == .timedOut || !box.ok {
+      return nil
+    }
+    guard let data = box.data,
+          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let conversations = json["conversations"] as? [[String: Any]] else {
+      return nil
+    }
+
+    var running = 0
+    for conv in conversations {
+      if let state = conv["state"] as? [String: Any],
+         let runState = state["runState"] as? String,
+         runState == "RUN_STATE_RUNNING" {
+        running += 1
+      }
+    }
+    return running
+  }
+
+  nonisolated private static func readActivityFileState(_ activityFilePath: String) -> (activeCount: Int, lsAddress: String, csrfToken: String) {
+    guard !activityFilePath.isEmpty,
+          let data = try? Data(contentsOf: URL(fileURLWithPath: activityFilePath)),
+          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      return (0, "", "")
+    }
+    let lsAddr = (json["lsAddress"] as? String) ?? ""
+    let csrf = (json["csrfToken"] as? String) ?? ""
+
+    var count = 0
+    if let active = json["active"] as? [String: Any] {
+      let nowMs = Date().timeIntervalSince1970 * 1000.0
+      for (_, val) in active {
+        if let ts = val as? Double, (nowMs - ts) < 600_000 {
+          count += 1
+        }
+      }
+    }
+    return (count, lsAddr, csrf)
+  }
+
+  private func triggerFetch(force: Bool) {
+    if isFetching { return }
+    if force, let last = lastFetchDate {
+      let elapsed = Date().timeIntervalSince(last)
+      if elapsed < minCooldownSec {
+        let remaining = max(1, Int(ceil(minCooldownSec - elapsed)))
+        pushHudState(loading: false, cooldownSec: remaining)
+        return
+      }
+    }
+
+    isFetching = true
+    pushHudState(loading: true, cooldownSec: 0)
+
+    let nodePath = config.nodePath
+    let fetcherPath = config.fetcherPath
+    let homeDir = NSHomeDirectory()
+
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      let resultJson = HudController.runFetchProcess(nodePath: nodePath, fetcherPath: fetcherPath, homeDir: homeDir)
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.isFetching = false
+        self.lastFetchDate = Date()
+        self.pushHudState(loading: false, cooldownSec: 0)
+        if let json = resultJson {
+          self.pushQuotaJson(json)
+        } else {
+          self.pushQuotaJson("{\"status\":\"error\",\"quotas\":[],\"message\":\"刷新额度超时或进程异常\"}")
+        }
+        if self.pendingTaskEndRefresh {
+          self.pendingTaskEndRefresh = false
+          DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.triggerFetch(force: false)
+          }
+        }
+      }
+    }
+  }
+
+  nonisolated private static func runFetchProcess(nodePath: String, fetcherPath: String, homeDir: String) -> String? {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: nodePath)
+    process.arguments = [fetcherPath, "--fetch-quota"]
+
+    var env = ProcessInfo.processInfo.environment
+    let currentPath = env["PATH"] ?? "/usr/bin:/bin"
+    let extraPaths = "\(homeDir)/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+    env["PATH"] = "\(extraPaths):\(currentPath)"
+    process.environment = env
+
+    let stdoutPipe = Pipe()
+    process.standardOutput = stdoutPipe
+    process.standardError = Pipe()
+
+    let doneSemaphore = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in
+      doneSemaphore.signal()
+    }
+
+    do {
+      try process.run()
+    } catch {
+      return nil
+    }
+
+    if doneSemaphore.wait(timeout: .now() + 15) == .timedOut {
+      process.terminate()
+      return nil
+    }
+
+    let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+    guard process.terminationStatus == 0,
+          let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !output.isEmpty else {
+      return nil
+    }
+    return output
+  }
+}
+
+MainActor.assumeIsolated {
+  let config = HudConfig.parse(args: CommandLine.arguments)
+  let app = NSApplication.shared
+  let controller = HudController(config: config)
+  app.delegate = controller
+  app.run()
+}

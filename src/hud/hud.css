@@ -1,0 +1,391 @@
+/* ==========================================================================
+   Quota HUD 透明桌面宠物 + 极简 20px 四圆环样式表（src/hud/hud.css）
+   调整这里即可自定义宠物尺寸、20px 圆环配色与动画效果，改后运行 `npm run build`。
+   ========================================================================== */
+:root {
+  --hud-scale: 1;
+  --hud-width: calc(144px * var(--hud-scale));
+  --hud-pet-height: calc(134px * var(--hud-scale));
+  --hud-ring-size: calc(20px * var(--hud-scale));
+
+  /* 透明圆环底托与文字 */
+  --hud-ring-bg: rgba(15, 23, 42, 0.32);
+  --hud-ring-track: rgba(255, 255, 255, 0.22);
+  --hud-tooltip-bg: rgba(15, 23, 42, 0.88);
+  --hud-text-light: #f8fafc;
+
+  /* 同类型相近配色：Gemini 深浅蓝 + Claude/GPT 深浅暖橙 */
+  --hud-ring-g5h: #38bdf8;
+  --hud-ring-gw: #2563eb;
+  --hud-ring-c5h: #fb923c;
+  --hud-ring-cw: #d97706;
+  --hud-ring-alert: #ef4444;
+
+  --hud-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  font-family: var(--hud-font);
+  font-size: 11px;
+  line-height: 1.3;
+  overflow: hidden;
+}
+
+.hud-shell {
+  position: relative;
+  width: var(--hud-width);
+  background: transparent;
+  border: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 4px;
+  cursor: grab;
+}
+
+/* 上方 134px 透明桌面宠物舞台区（双图层交叉溶解） */
+.hud-pet-stage {
+  position: relative;
+  width: 100%;
+  height: var(--hud-pet-height);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-top: 2px;
+}
+
+.hud-pet-rig {
+  position: relative;
+  width: calc(140px * var(--hud-scale));
+  height: calc(132px * var(--hud-scale));
+  transform-origin: bottom center;
+  cursor: pointer;
+  will-change: transform;
+}
+
+.hud-pet-layer {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  height: calc(132px * var(--hud-scale));
+  width: auto;
+  max-width: calc(140px * var(--hud-scale));
+  object-fit: contain;
+  opacity: 0;
+  transition: opacity 110ms ease;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.28));
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.hud-shell.is-paused *,
+.hud-shell.is-paused .hud-pet-rig {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+
+.hud-pet-layer.no-fade {
+  transition: none;
+}
+
+.hud-pet-layer.is-active {
+  opacity: 1;
+}
+
+/* 待机自然微动：轻柔呼吸 + 极轻重心微晃 */
+.hud-pet-rig.is-idle {
+  animation: pet-idle-sway 4.2s ease-in-out infinite;
+}
+
+/* 穿脱西装过渡时轻微弹性缩放 */
+.hud-pet-rig.is-transitioning {
+  animation: pet-suit-ease 0.45s cubic-bezier(0.22, 1.2, 0.36, 1);
+}
+
+/* 工作坐姿打字：桌面与身体保持完全稳重，不做上下抖动 */
+.hud-pet-rig.is-working {
+  animation: none;
+}
+
+/* 空闲单击：视频实帧 3D 捧腹大笑序列，不额外加 CSS 晃动 */
+.hud-pet-rig.is-laughing {
+  animation: none;
+}
+
+/* 空闲单击：奶蛙摇搓手摇摆轻微律动 */
+.hud-pet-rig.is-dancing {
+  animation: pet-dance-groove 0.56s ease-in-out infinite;
+}
+
+/* 空闲久不动：瞬间切换定格马步出掌 / 抱臂 */
+.hud-pet-rig.is-kungfu {
+  animation: none;
+}
+
+/* 空闲久不动：盘腿打坐微弱呼吸 */
+.hud-pet-rig.is-zen {
+  animation: pet-zen-breathe 3.0s ease-in-out infinite;
+}
+
+/* 拖动拎起：以捏住的头顶为支点悬空物理摆动 */
+.hud-pet-rig.is-dragging {
+  transform-origin: top center;
+  animation: none;
+  cursor: grabbing;
+}
+
+/* 松手落地：Q 弹小蹲复原 */
+.hud-pet-rig.is-landing {
+  animation: pet-land-bounce 0.34s cubic-bezier(0.22, 1.35, 0.36, 1) !important;
+}
+
+/* 空闲连击：红温生气（高频颤抖 + 红温热气发光） */
+.hud-pet-rig.is-angry {
+  animation: pet-angry-tremble 0.16s linear infinite;
+}
+.hud-pet-rig.is-angry .hud-pet-layer {
+  filter: drop-shadow(0 0 10px rgba(239, 68, 68, 0.72)) drop-shadow(0 4px 8px rgba(0, 0, 0, 0.3));
+}
+
+/* 工作点击不耐烦：轻微水平发抖（严禁上下抖动） */
+.hud-pet-rig.is-impatient {
+  animation: pet-impatient-jerk 0.36s ease-out 1 !important;
+}
+
+.hud-pet-rig.is-clicked {
+  animation: pet-click-bounce 0.42s cubic-bezier(0.22, 1.35, 0.36, 1) !important;
+}
+
+@keyframes pet-idle-sway {
+  0%, 100% { transform: rotate(-1.3deg) scaleY(1) scaleX(1); }
+  25% { transform: rotate(0deg) scaleY(1.022) scaleX(0.992); }
+  50% { transform: rotate(1.3deg) scaleY(1) scaleX(1); }
+  75% { transform: rotate(0deg) scaleY(1.018) scaleX(0.994); }
+}
+
+@keyframes pet-dance-groove {
+  0%, 100% { transform: rotate(-2.6deg) translateY(0); }
+  25% { transform: rotate(0deg) translateY(-2px); }
+  50% { transform: rotate(2.6deg) translateY(0); }
+  75% { transform: rotate(0deg) translateY(-2px); }
+}
+
+@keyframes pet-zen-breathe {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(1.022); }
+}
+
+@keyframes pet-angry-tremble {
+  0% { transform: translate(-1.5px, 0) rotate(-1.5deg) scale(1.02, 0.98); }
+  25% { transform: translate(1.5px, -1px) rotate(1.5deg) scale(0.99, 1.02); }
+  50% { transform: translate(-1.5px, 1px) rotate(-1.2deg) scale(1.03, 0.98); }
+  75% { transform: translate(1.5px, 0) rotate(1.2deg) scale(1, 1.01); }
+  100% { transform: translate(-1.5px, 0) rotate(-1.5deg) scale(1.02, 0.98); }
+}
+
+@keyframes pet-impatient-jerk {
+  0% { transform: translateX(0); }
+  22% { transform: translateX(-2.5px); }
+  45% { transform: translateX(2.5px); }
+  70% { transform: translateX(-1.5px); }
+  100% { transform: translateX(0); }
+}
+
+@keyframes pet-land-bounce {
+  0% { transform: translateY(-4px) scale(0.96, 1.05); }
+  45% { transform: translateY(2px) scale(1.07, 0.91); }
+  75% { transform: translateY(-1px) scale(0.99, 1.02); }
+  100% { transform: translateY(0) scale(1, 1); }
+}
+
+@keyframes pet-suit-ease {
+  0% { transform: scale(0.96) translateY(1px); }
+  55% { transform: scale(1.03) translateY(-2px); }
+  100% { transform: scale(1) translateY(0); }
+}
+
+@keyframes pet-click-bounce {
+  0% { transform: scale(1, 1) translateY(0); }
+  30% { transform: scale(1.07, 0.91) translateY(2px); }
+  65% { transform: scale(0.96, 1.06) translateY(-5px); }
+  100% { transform: scale(1, 1) translateY(0); }
+}
+
+/* 红温头顶冒白色蒸汽 + 怒纹 💢 */
+.hud-pet-steam {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  width: 64px;
+  height: 36px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  opacity: 0;
+  z-index: 16;
+  transition: opacity 0.15s ease;
+}
+
+.hud-pet-stage.is-steaming .hud-pet-steam {
+  opacity: 1;
+}
+
+.steam-puff {
+  position: absolute;
+  bottom: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.35) 65%, transparent 100%);
+  opacity: 0;
+}
+
+.hud-pet-stage.is-steaming .steam-puff {
+  animation: pet-steam-rise 0.95s ease-out infinite;
+}
+
+.steam-puff--1 { left: 16px; animation-delay: 0s !important; }
+.steam-puff--2 { left: 28px; width: 13px; height: 13px; animation-delay: 0.3s !important; }
+.steam-puff--3 { left: 40px; animation-delay: 0.6s !important; }
+
+.anger-mark {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  font-size: 12px;
+  line-height: 1;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4));
+  animation: pet-anger-pulse 0.35s ease-in-out infinite alternate;
+}
+
+@keyframes pet-steam-rise {
+  0% { opacity: 0; transform: translateY(6px) scale(0.5); }
+  25% { opacity: 0.92; transform: translateY(-2px) scale(1); }
+  100% { opacity: 0; transform: translateY(-18px) scale(1.5); }
+}
+
+@keyframes pet-anger-pulse {
+  0% { transform: scale(0.9) rotate(-6deg); }
+  100% { transform: scale(1.18) rotate(8deg); }
+}
+
+/* 变身 / 点击互动时的飘浮小特效 */
+.hud-pet-fx {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 13px;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.hud-pet-fx.is-burst {
+  animation: pet-fx-float 0.72s ease-out forwards;
+}
+
+@keyframes pet-fx-float {
+  0% { opacity: 0; transform: translate(-50%, 6px) scale(0.7); }
+  25% { opacity: 1; transform: translate(-50%, 0) scale(1.1); }
+  100% { opacity: 0; transform: translate(-50%, -14px) scale(0.95); }
+}
+
+/* 下方 4 个极简透明圆环（与小人视觉同宽） */
+.hud-gauges {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(6px * var(--hud-scale));
+  padding: 2px 6px 4px;
+}
+
+.hud-gauge {
+  position: relative;
+  width: var(--hud-ring-size);
+  height: var(--hud-ring-size);
+  border-radius: 50%;
+  background: var(--hud-ring-bg);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.28));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.hud-gauge:hover,
+.hud-gauge.is-hovered {
+  transform: scale(1.18);
+  background: rgba(15, 23, 42, 0.54);
+}
+
+.hud-gauge-svg {
+  width: var(--hud-ring-size);
+  height: var(--hud-ring-size);
+  transform: rotate(-90deg);
+  overflow: visible;
+}
+
+.hud-gauge-track {
+  fill: none;
+  stroke: var(--hud-ring-track);
+  stroke-width: 3;
+}
+
+.hud-gauge-arc {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.35s ease, stroke 0.2s ease;
+}
+
+.hud-gauge--g5h .hud-gauge-arc { stroke: var(--hud-ring-g5h); }
+.hud-gauge--gw .hud-gauge-arc { stroke: var(--hud-ring-gw); }
+.hud-gauge--c5h .hud-gauge-arc { stroke: var(--hud-ring-c5h); }
+.hud-gauge--cw .hud-gauge-arc { stroke: var(--hud-ring-cw); }
+
+.hud-gauge.is-alert .hud-gauge-arc {
+  stroke: var(--hud-ring-alert);
+  animation: hud-alert-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes hud-alert-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+/* 鼠标划到圆环上自动浮现的具体百分比+重置详情胶囊 */
+.hud-tooltip {
+  max-width: calc(140px * var(--hud-scale));
+  margin-top: 2px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--hud-tooltip-bg);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: var(--hud-text-light);
+  font-size: 9.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.32));
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-tooltip[hidden] {
+  display: none;
+}

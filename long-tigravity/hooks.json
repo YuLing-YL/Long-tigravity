@@ -1,0 +1,18 @@
+{
+  "long-tigravity-activity": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./dist/activity-hook.cjs start",
+        "timeout": 3
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./dist/activity-hook.cjs stop",
+        "timeout": 3
+      }
+    ]
+  }
+}

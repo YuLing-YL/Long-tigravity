@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Long-tigravity</title>
+  <style>
+/*__INLINE_CSS__*/
+  </style>
+</head>
+<body>
+  <div id="app" class="qm-shell">
+    <header class="qm-header">
+      <div class="qm-title-wrap">
+        <span class="qm-logo" aria-hidden="true">◎</span>
+        <div>
+          <h1 class="qm-title">Long-tigravity</h1>
+          <p id="qm-subtitle" class="qm-subtitle">Antigravity 剩余额度与消耗趋势</p>
+        </div>
+      </div>
+      <div class="qm-actions">
+        <span id="qm-status-badge" class="qm-badge qm-badge--neutral">准备就绪</span>
+        <button id="qm-demo-btn" type="button" class="qm-btn qm-btn--ghost">示例预览</button>
+        <button id="qm-refresh-btn" type="button" class="qm-btn qm-btn--primary">刷新</button>
+      </div>
+    </header>
+
+    <section id="qm-summary" class="qm-summary" hidden>
+      <div class="qm-stat-card">
+        <span class="qm-stat-label">订阅方案 / Plan</span>
+        <strong id="qm-plan-value" class="qm-stat-value">—</strong>
+      </div>
+      <div class="qm-stat-card">
+        <span class="qm-stat-label">AI Credits 余额</span>
+        <strong id="qm-credits-value" class="qm-stat-value">—</strong>
+      </div>
+      <div class="qm-stat-card">
+        <span class="qm-stat-label">最近更新</span>
+        <strong id="qm-checked-value" class="qm-stat-value">—</strong>
+      </div>
+    </section>
+
+    <div id="qm-notice" class="qm-notice" hidden></div>
+
+    <main id="qm-content" class="qm-content">
+      <div class="qm-loading">正在等待额度数据...</div>
+    </main>
+
+    <details id="qm-raw-details" class="qm-details" hidden>
+      <summary>原始输出 / 诊断信息</summary>
+      <pre id="qm-raw-pre" class="qm-raw-pre"></pre>
+    </details>
+  </div>
+
+  <script>
+/*__INLINE_JS__*/
+  </script>
+</body>
+</html>

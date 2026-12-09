@@ -1,0 +1,945 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quota HUD</title>
+  <style>
+/*__INLINE_HUD_CSS__*/
+  </style>
+</head>
+<body>
+  <div id="hud-shell" class="hud-shell">
+    <section id="hud-pet-stage" class="hud-pet-stage" data-state="idle">
+      <div id="hud-pet-steam" class="hud-pet-steam" aria-hidden="true">
+        <span class="steam-puff steam-puff--1"></span>
+        <span class="steam-puff steam-puff--2"></span>
+        <span class="steam-puff steam-puff--3"></span>
+        <span class="anger-mark">💢</span>
+      </div>
+      <div id="hud-pet-fx" class="hud-pet-fx" aria-hidden="true"></div>
+      <div id="hud-pet-rig" class="hud-pet-rig is-idle">
+        <img id="hud-pet-a" class="hud-pet-layer is-active" alt="Desktop Pet" draggable="false" />
+        <img id="hud-pet-b" class="hud-pet-layer" alt="" draggable="false" />
+      </div>
+    </section>
+
+    <main id="hud-gauges" class="hud-gauges">
+      <div class="hud-gauge hud-gauge--g5h" data-slot="0">
+        <svg class="hud-gauge-svg" viewBox="0 0 24 24" aria-hidden="true">
+          <circle class="hud-gauge-track" cx="12" cy="12" r="9.5"></circle>
+          <circle class="hud-gauge-arc" cx="12" cy="12" r="9.5" stroke-dasharray="59.69" stroke-dashoffset="59.69"></circle>
+        </svg>
+      </div>
+      <div class="hud-gauge hud-gauge--gw" data-slot="1">
+        <svg class="hud-gauge-svg" viewBox="0 0 24 24" aria-hidden="true">
+          <circle class="hud-gauge-track" cx="12" cy="12" r="9.5"></circle>
+          <circle class="hud-gauge-arc" cx="12" cy="12" r="9.5" stroke-dasharray="59.69" stroke-dashoffset="59.69"></circle>
+        </svg>
+      </div>
+      <div class="hud-gauge hud-gauge--c5h" data-slot="2">
+        <svg class="hud-gauge-svg" viewBox="0 0 24 24" aria-hidden="true">
+          <circle class="hud-gauge-track" cx="12" cy="12" r="9.5"></circle>
+          <circle class="hud-gauge-arc" cx="12" cy="12" r="9.5" stroke-dasharray="59.69" stroke-dashoffset="59.69"></circle>
+        </svg>
+      </div>
+      <div class="hud-gauge hud-gauge--cw" data-slot="3">
+        <svg class="hud-gauge-svg" viewBox="0 0 24 24" aria-hidden="true">
+          <circle class="hud-gauge-track" cx="12" cy="12" r="9.5"></circle>
+          <circle class="hud-gauge-arc" cx="12" cy="12" r="9.5" stroke-dasharray="59.69" stroke-dashoffset="59.69"></circle>
+        </svg>
+      </div>
+    </main>
+
+    <div id="hud-tooltip" class="hud-tooltip" hidden></div>
+  </div>
+
+  <script>
+    window.__PET_SPRITES = /*__INLINE_PET_SPRITES__*/;
+  </script>
+  <script>
+    (function () {
+      const CIRCUMFERENCE = 2 * Math.PI * 9.5;
+      const SLOT_DEFAULTS = [
+        { key: "g5h", label: "G 5h" },
+        { key: "gw", label: "G 周" },
+        { key: "c5h", label: "C 5h" },
+        { key: "cw", label: "C 周" },
+      ];
+
+      const sprites = window.__PET_SPRITES || {};
+      Object.values(sprites).forEach((src) => {
+        const img = new Image();
+        img.src = src;
+      });
+
+      const shell = document.getElementById("hud-shell");
+      const petStage = document.getElementById("hud-pet-stage");
+      const petRig = document.getElementById("hud-pet-rig");
+      const layerA = document.getElementById("hud-pet-a");
+      const layerB = document.getElementById("hud-pet-b");
+      const petFx = document.getElementById("hud-pet-fx");
+      const gaugeEls = Array.from(document.querySelectorAll(".hud-gauge"));
+      const tooltipEl = document.getElementById("hud-tooltip");
+
+      const uiState = {
+        pinned: false,
+        paused: false,
+        scale: 1.0,
+        loading: false,
+        cooldownSec: 0,
+        hostPetState: "idle",
+        activeRunCount: 0,
+        demoWorking: false,
+        domHoveredSlot: null,
+        hostHoveredSlot: null,
+        snapshot: null,
+        slots: SLOT_DEFAULTS.map((d) => ({ ...d, item: null })),
+      };
+
+      function postToHost(payload) {
+        try {
+          window.webkit?.messageHandlers?.hud?.postMessage(payload);
+        } catch {
+          // Ignore outside WKWebView
+        }
+      }
+
+      function triggerFx(symbol) {
+        petFx.textContent = symbol;
+        petFx.classList.remove("is-burst");
+        void petFx.offsetWidth;
+        petFx.classList.add("is-burst");
+      }
+
+      function triggerImpatientJerk() {
+        petRig.classList.remove("is-impatient");
+        void petRig.offsetWidth;
+        petRig.classList.add("is-impatient");
+        setTimeout(() => {
+          petRig.classList.remove("is-impatient");
+        }, 380);
+      }
+
+      const LAUGH_SEQ = [
+        "idle_laugh_2",
+        "idle_laugh_1",
+        "idle_laugh_2",
+        "idle_laugh_3",
+        "idle_laugh_4",
+        "idle_laugh_5",
+        "idle_laugh_4",
+        "idle_laugh_3",
+        "idle_laugh_2",
+        "idle_laugh_1",
+        "idle_laugh_2",
+        "idle_laugh_3",
+        "idle_laugh_4",
+        "idle_laugh_5",
+        "idle_laugh_4",
+        "idle_laugh_3",
+      ];
+
+      const DANCE_SEQ = [
+        "idle_dance_1",
+        "idle_dance_2",
+        "idle_dance_3",
+        "idle_dance_4",
+        "idle_dance_5",
+        "idle_dance_6",
+      ];
+      const PASSIVE_POSES = ["kungfu", "zen", "arms"];
+
+      // Extensible interaction hooks (custom idle/working click scripts)
+      window.QUOTA_PET_INTERACTIONS = {
+        onIdleClick() {
+          if (PetAnimator.mode !== "idle") return;
+          const now = Date.now();
+          PetAnimator.lastUserClickAt = now;
+          PetAnimator.idleClickTimes = PetAnimator.idleClickTimes
+            .filter((t) => now - t < 4500)
+            .concat(now);
+
+          if (PetAnimator.idleClickTimes.length >= 4 || PetAnimator.idleAction === "angry") {
+            PetAnimator.triggerIdleAngry();
+          } else if (PetAnimator.idleAction === "laugh" || PetAnimator.idleAction === "dance") {
+            // Lock ongoing action during multi-click so it doesn't switch or restart mid-clip
+            return;
+          } else if (Math.random() < 0.5) {
+            PetAnimator.triggerIdleLaugh();
+          } else {
+            PetAnimator.triggerIdleDance();
+          }
+        },
+        onWorkingClick() {
+          if (PetAnimator.mode !== "working") return;
+          const now = Date.now();
+          PetAnimator.workClickTimes = PetAnimator.workClickTimes
+            .filter((t) => now - t < 4500)
+            .concat(now);
+          if (PetAnimator.workClickTimes.length >= 3 || PetAnimator.workMood === "redhead") {
+            PetAnimator.triggerWorkMood("redhead");
+          } else {
+            PetAnimator.triggerWorkMood("annoyed");
+          }
+        },
+      };
+
+      const PetAnimator = {
+        mode: "idle", // "idle" | "suiting_up" | "working" | "unsuiting"
+        idleAction: "none", // "none" | "laugh" | "dance" | "angry" | "kungfu" | "zen" | "arms"
+        workMood: "normal", // "normal" | "annoyed" | "redhead"
+        isDragging: false,
+        pendulumAngle: 0,
+        pendulumVel: 0,
+        pendulumRaf: null,
+        landingTimer: null,
+        idleClickTimes: [],
+        workClickTimes: [],
+        lastUserClickAt: Date.now(),
+        lastPassivePose: "",
+        activeLayer: 0,
+        currentKey: "",
+        blinkTimer: null,
+        blinkRevertTimer: null,
+        laughTimer: null,
+        danceTimer: null,
+        passiveTimer: null,
+        actionRevertTimer: null,
+        workMoodRevertTimer: null,
+        transitionTimers: [],
+        typingTimer: null,
+        typingStep: 0,
+
+        clearTimers() {
+          clearTimeout(this.blinkTimer);
+          clearTimeout(this.blinkRevertTimer);
+          clearTimeout(this.laughTimer);
+          clearTimeout(this.danceTimer);
+          clearTimeout(this.passiveTimer);
+          clearTimeout(this.actionRevertTimer);
+          clearTimeout(this.workMoodRevertTimer);
+          clearTimeout(this.typingTimer);
+          clearTimeout(this.landingTimer);
+          if (this.pendulumRaf !== null) {
+            cancelAnimationFrame(this.pendulumRaf);
+            this.pendulumRaf = null;
+          }
+          this.laughTimer = null;
+          this.danceTimer = null;
+          this.typingTimer = null;
+          while (this.transitionTimers.length > 0) {
+            clearTimeout(this.transitionTimers.pop());
+          }
+        },
+
+        showSprite(key, crossfade = false) {
+          const src = sprites[key];
+          if (!src || this.currentKey === key) return;
+          this.currentKey = key;
+
+          const front = this.activeLayer === 0 ? layerA : layerB;
+          const back = this.activeLayer === 0 ? layerB : layerA;
+
+          if (!crossfade) {
+            front.classList.add("no-fade");
+            back.classList.add("no-fade");
+            back.src = src;
+            back.classList.add("is-active");
+            front.classList.remove("is-active");
+            void back.offsetWidth;
+            front.classList.remove("no-fade");
+            back.classList.remove("no-fade");
+          } else {
+            front.classList.remove("no-fade");
+            back.classList.remove("no-fade");
+            back.src = src;
+            requestAnimationFrame(() => {
+              back.classList.add("is-active");
+              front.classList.remove("is-active");
+            });
+          }
+          this.activeLayer = this.activeLayer === 0 ? 1 : 0;
+        },
+
+        clearTemporaryRigClasses() {
+          petRig.classList.remove(
+            "is-laughing",
+            "is-dancing",
+            "is-angry",
+            "is-kungfu",
+            "is-zen",
+            "is-impatient",
+            "is-clicked",
+            "is-dragging",
+            "is-landing",
+          );
+          petStage.classList.remove("is-steaming");
+        },
+
+        setRigClass(cls) {
+          petRig.classList.remove(
+            "is-idle",
+            "is-transitioning",
+            "is-working",
+            "is-laughing",
+            "is-dancing",
+            "is-kungfu",
+            "is-zen",
+            "is-dragging",
+          );
+          if (cls) petRig.classList.add(cls);
+        },
+
+        startDragging() {
+          if (this.isDragging) return;
+          const useSuit =
+            this.mode === "working" ||
+            this.mode === "suiting_up" ||
+            uiState.demoWorking ||
+            uiState.hostPetState === "working";
+          this.clearTimers();
+          this.clearTemporaryRigClasses();
+          this.isDragging = true;
+          this.idleAction = "none";
+          this.workMood = "normal";
+          this.setRigClass("is-dragging");
+          this.showSprite(useSuit ? "suit_drag" : "idle_drag", false);
+
+          this.pendulumAngle = 0;
+          this.pendulumVel = 0;
+          const tickPendulum = () => {
+            if (!this.isDragging) return;
+            this.pendulumVel += -this.pendulumAngle * 0.14;
+            this.pendulumVel *= 0.80;
+            this.pendulumAngle = Math.max(-24, Math.min(24, this.pendulumAngle + this.pendulumVel));
+            petRig.style.transform = `translateY(-4px) rotate(${this.pendulumAngle.toFixed(2)}deg)`;
+            this.pendulumRaf = requestAnimationFrame(tickPendulum);
+          };
+          this.pendulumRaf = requestAnimationFrame(tickPendulum);
+        },
+
+        applyDragVelocity(vx) {
+          if (!this.isDragging) return;
+          const impulse = Math.max(-14, Math.min(14, Number(vx) * 0.55 || 0));
+          this.pendulumVel = Math.max(-20, Math.min(20, this.pendulumVel + impulse));
+        },
+
+        stopDragging() {
+          if (!this.isDragging) return;
+          this.isDragging = false;
+          if (this.pendulumRaf !== null) {
+            cancelAnimationFrame(this.pendulumRaf);
+            this.pendulumRaf = null;
+          }
+          petRig.style.transform = "";
+
+          const wantWorking = uiState.demoWorking || uiState.hostPetState === "working";
+          if (wantWorking) {
+            this.enterWorking();
+          } else {
+            this.enterIdle();
+          }
+          petRig.classList.add("is-landing");
+          this.landingTimer = setTimeout(() => {
+            petRig.classList.remove("is-landing");
+          }, 340);
+        },
+
+        triggerIdleLaugh() {
+          if (uiState.paused) return;
+          clearTimeout(this.actionRevertTimer);
+          clearTimeout(this.laughTimer);
+          clearTimeout(this.danceTimer);
+          clearTimeout(this.passiveTimer);
+          this.clearTemporaryRigClasses();
+          this.idleAction = "laugh";
+          this.setRigClass("is-laughing");
+
+          let idx = 0;
+          this.showSprite(LAUGH_SEQ[0], false);
+          const stepNext = () => {
+            if (uiState.paused || this.mode !== "idle" || this.idleAction !== "laugh") return;
+            idx += 1;
+            if (idx >= LAUGH_SEQ.length) {
+              this.endIdleAction(false);
+              this.schedulePassivePose();
+              return;
+            }
+            this.showSprite(LAUGH_SEQ[idx], false);
+            this.laughTimer = setTimeout(stepNext, 115);
+          };
+          this.laughTimer = setTimeout(stepNext, 115);
+        },
+
+        triggerIdleDance() {
+          if (uiState.paused) return;
+          clearTimeout(this.actionRevertTimer);
+          clearTimeout(this.laughTimer);
+          clearTimeout(this.danceTimer);
+          clearTimeout(this.passiveTimer);
+          this.clearTemporaryRigClasses();
+          this.idleAction = "dance";
+          this.setRigClass("is-dancing");
+
+          let step = 0;
+          const totalFrames = 22;
+          this.showSprite(DANCE_SEQ[0], false);
+          const stepNext = () => {
+            if (uiState.paused || this.mode !== "idle" || this.idleAction !== "dance") return;
+            step += 1;
+            if (step >= totalFrames) {
+              this.endIdleAction(false);
+              this.schedulePassivePose();
+              return;
+            }
+            this.showSprite(DANCE_SEQ[step % DANCE_SEQ.length], false);
+            this.danceTimer = setTimeout(stepNext, 120);
+          };
+          this.danceTimer = setTimeout(stepNext, 120);
+        },
+
+        triggerIdleAngry() {
+          if (uiState.paused) return;
+          clearTimeout(this.actionRevertTimer);
+          clearTimeout(this.laughTimer);
+          clearTimeout(this.danceTimer);
+          clearTimeout(this.passiveTimer);
+          this.clearTemporaryRigClasses();
+          this.idleAction = "angry";
+          this.setRigClass("is-idle");
+          this.showSprite("idle_redhead", false);
+          petRig.classList.add("is-angry");
+          petStage.classList.add("is-steaming");
+
+          this.actionRevertTimer = setTimeout(() => {
+            if (this.mode === "idle" && this.idleAction === "angry") {
+              this.idleClickTimes = [];
+              this.endIdleAction(true);
+              this.schedulePassivePose();
+            }
+          }, 3000);
+        },
+
+        triggerPassivePose(kind) {
+          if (uiState.paused) return;
+          clearTimeout(this.actionRevertTimer);
+          clearTimeout(this.laughTimer);
+          clearTimeout(this.danceTimer);
+          this.clearTemporaryRigClasses();
+          this.idleAction = kind;
+          this.setRigClass(kind === "zen" ? "is-zen" : "is-kungfu");
+          this.showSprite(`idle_${kind}`, false);
+
+          const holdMs = kind === "zen" ? 6000 : 3500;
+          this.actionRevertTimer = setTimeout(() => {
+            if (this.mode === "idle" && this.idleAction === kind) {
+              this.endIdleAction(false);
+              this.schedulePassivePose();
+            }
+          }, holdMs);
+        },
+
+        endIdleAction(crossfade = false) {
+          clearTimeout(this.actionRevertTimer);
+          clearTimeout(this.laughTimer);
+          clearTimeout(this.danceTimer);
+          this.laughTimer = null;
+          this.danceTimer = null;
+          this.idleAction = "none";
+          this.clearTemporaryRigClasses();
+          if (this.mode === "idle") {
+            this.showSprite("idle_stand", crossfade);
+            this.setRigClass("is-idle");
+          }
+        },
+
+        triggerWorkMood(mood) {
+          clearTimeout(this.workMoodRevertTimer);
+          this.workMood = mood;
+          petStage.classList.toggle("is-steaming", mood === "redhead");
+          triggerImpatientJerk();
+          if (mood === "redhead") {
+            triggerFx("🔥");
+            this.showSprite(this.typingStep === 0 ? "work_redhead" : "work_redhead_2", false);
+          } else {
+            triggerFx("💢");
+            this.showSprite(this.typingStep === 0 ? "work_annoyed" : "work_annoyed_2", false);
+          }
+
+          clearTimeout(this.typingTimer);
+          this.scheduleTypingTick();
+
+          const holdMs = mood === "redhead" ? 2700 : 2300;
+          this.workMoodRevertTimer = setTimeout(() => {
+            if (this.mode !== "working") return;
+            this.workMood = "normal";
+            if (mood === "redhead") this.workClickTimes = [];
+            petStage.classList.remove("is-steaming");
+            this.showSprite(this.typingStep === 0 ? "work_type_1" : "work_type_2", true);
+            clearTimeout(this.typingTimer);
+            this.scheduleTypingTick();
+          }, holdMs);
+        },
+
+        scheduleBlink() {
+          clearTimeout(this.blinkTimer);
+          if (uiState.paused) return;
+          const delay = 3000 + Math.random() * 2200;
+          this.blinkTimer = setTimeout(() => {
+            if (uiState.paused || this.mode !== "idle") return;
+            if (this.idleAction === "none" && this.currentKey === "idle_stand") {
+              this.showSprite("idle_blink", false);
+              this.blinkRevertTimer = setTimeout(() => {
+                if (!uiState.paused && this.mode === "idle" && this.idleAction === "none" && this.currentKey === "idle_blink") {
+                  this.showSprite("idle_stand", false);
+                }
+                if (!uiState.paused && this.mode === "idle") this.scheduleBlink();
+              }, 140);
+            } else {
+              this.scheduleBlink();
+            }
+          }, delay);
+        },
+
+        schedulePassivePose() {
+          clearTimeout(this.passiveTimer);
+          if (uiState.paused) return;
+          const delay = 25000 + Math.random() * 5000;
+          this.passiveTimer = setTimeout(() => {
+            if (uiState.paused || this.mode !== "idle") return;
+            const quietMs = Date.now() - this.lastUserClickAt;
+            if (this.idleAction === "none" && this.currentKey === "idle_stand" && quietMs >= 24500) {
+              const pool = PASSIVE_POSES.filter((p) => p !== this.lastPassivePose);
+              const chosen = pool[Math.floor(Math.random() * pool.length)];
+              this.lastPassivePose = chosen;
+              this.triggerPassivePose(chosen);
+            } else if (this.mode === "idle") {
+              this.schedulePassivePose();
+            }
+          }, delay);
+        },
+
+        enterIdle() {
+          this.clearTimers();
+          this.mode = "idle";
+          this.idleAction = "none";
+          this.workMood = "normal";
+          this.lastUserClickAt = Date.now();
+          this.clearTemporaryRigClasses();
+          petStage.dataset.state = "idle";
+          this.showSprite("idle_stand", !uiState.paused);
+          this.setRigClass("is-idle");
+          if (!uiState.paused) {
+            this.scheduleBlink();
+            this.schedulePassivePose();
+          }
+        },
+
+        scheduleTypingTick() {
+          if (this.mode !== "working" || uiState.paused) return;
+          let fast;
+          let pad;
+          if (this.workMood === "redhead") {
+            fast = 95;
+            pad = 10;
+          } else if (this.workMood === "annoyed") {
+            fast = 105;
+            pad = 10;
+          } else if (uiState.activeRunCount >= 2) {
+            // Concurrent tasks accelerate typing cadence cleanly
+            fast = 120;
+            pad = 15;
+          } else {
+            fast = 190;
+            pad = 40;
+          }
+          const nextDelay = this.typingStep === 0 ? fast : fast + pad;
+          this.typingTimer = setTimeout(() => {
+            if (this.mode !== "working" || uiState.paused) return;
+            this.typingStep = this.typingStep === 0 ? 1 : 0;
+            let spriteKey;
+            if (this.workMood === "redhead") {
+              spriteKey = this.typingStep === 0 ? "work_redhead" : "work_redhead_2";
+            } else if (this.workMood === "annoyed") {
+              spriteKey = this.typingStep === 0 ? "work_annoyed" : "work_annoyed_2";
+            } else {
+              spriteKey = this.typingStep === 0 ? "work_type_1" : "work_type_2";
+            }
+            this.showSprite(spriteKey, false);
+            this.scheduleTypingTick();
+          }, nextDelay);
+        },
+
+        enterWorking() {
+          this.clearTimers();
+          this.mode = "working";
+          this.idleAction = "none";
+          this.workMood = "normal";
+          this.clearTemporaryRigClasses();
+          petStage.dataset.state = "working";
+          this.typingStep = 0;
+          this.showSprite("work_type_1", true);
+          this.setRigClass("is-working");
+          this.scheduleTypingTick();
+        },
+
+        transitionToWorking() {
+          if (this.mode === "working" || this.mode === "suiting_up") return;
+          this.clearTimers();
+          this.mode = "suiting_up";
+          this.idleAction = "none";
+          this.workMood = "normal";
+          this.idleClickTimes = [];
+          this.clearTemporaryRigClasses();
+          petStage.dataset.state = "suiting_up";
+          this.setRigClass("is-transitioning");
+          this.showSprite("idle_side", true);
+          triggerFx("👔");
+
+          const steps = [
+            { at: 160, key: "suit_transition" },
+            { at: 360, key: "suit_stand" },
+            { at: 560, key: "suit_side" },
+            { at: 740, key: "work_type_1" },
+          ];
+          steps.forEach((st) => {
+            this.transitionTimers.push(
+              setTimeout(() => {
+                if (this.mode !== "suiting_up") return;
+                this.showSprite(st.key, true);
+              }, st.at),
+            );
+          });
+
+          this.transitionTimers.push(
+            setTimeout(() => {
+              if (this.mode !== "suiting_up") return;
+              this.enterWorking();
+            }, 900),
+          );
+        },
+
+        transitionToIdle() {
+          if (this.mode === "idle" || this.mode === "unsuiting") return;
+          this.clearTimers();
+          this.mode = "unsuiting";
+          this.idleAction = "none";
+          this.workMood = "normal";
+          this.workClickTimes = [];
+          this.clearTemporaryRigClasses();
+          petStage.dataset.state = "unsuiting";
+          this.setRigClass("is-transitioning");
+          this.showSprite("suit_side", true);
+
+          const steps = [
+            { at: 170, key: "suit_stand" },
+            { at: 340, key: "suit_transition" },
+            { at: 520, key: "idle_side" },
+          ];
+          steps.forEach((st) => {
+            this.transitionTimers.push(
+              setTimeout(() => {
+                if (this.mode !== "unsuiting") return;
+                this.showSprite(st.key, true);
+              }, st.at),
+            );
+          });
+
+          this.transitionTimers.push(
+            setTimeout(() => {
+              if (this.mode !== "unsuiting") return;
+              triggerFx("✨");
+              this.enterIdle();
+            }, 690),
+          );
+        },
+
+        setWantWorking(wantWorking) {
+          if (this.isDragging) return;
+          if (wantWorking) {
+            this.transitionToWorking();
+          } else {
+            this.transitionToIdle();
+          }
+        },
+      };
+
+      layerA.src = sprites.idle_stand || "";
+      PetAnimator.currentKey = "idle_stand";
+      PetAnimator.scheduleBlink();
+      PetAnimator.schedulePassivePose();
+
+      function syncEffectivePetState() {
+        const wantWorking = uiState.demoWorking || uiState.hostPetState === "working";
+        PetAnimator.setWantWorking(wantWorking);
+      }
+
+      function formatCompactReset(resetAt, pct) {
+        if (!resetAt) {
+          return pct === 100 ? "满额" : "重置未知";
+        }
+        const target = new Date(resetAt);
+        if (Number.isNaN(target.getTime())) return String(resetAt);
+        const diffMs = target.getTime() - Date.now();
+        if (diffMs <= 0) return "即将重置";
+        const mins = Math.floor(diffMs / 60000);
+        const days = Math.floor(mins / (24 * 60));
+        const hours = Math.floor((mins % (24 * 60)) / 60);
+        const remMins = mins % 60;
+        if (days > 0) return `${days}d${hours}h`;
+        if (hours > 0) return `${hours}h${remMins}m`;
+        return `${remMins}m`;
+      }
+
+      function mapBucketsToFourGauges(quotas) {
+        const list = Array.isArray(quotas) ? quotas : [];
+        const pick = (idMatch, groupRegex, windowRegex) =>
+          list.find((q) => q.id === idMatch) ||
+          list.find(
+            (q) =>
+              groupRegex.test(String(q.group || "")) &&
+              windowRegex.test(String(q.window || q.bucketName || "")),
+          ) ||
+          null;
+
+        const mapped = [
+          { ...SLOT_DEFAULTS[0], item: pick("gemini-5h", /gemini/i, /5h|five\s*hour/i) },
+          { ...SLOT_DEFAULTS[1], item: pick("gemini-weekly", /gemini/i, /week/i) },
+          { ...SLOT_DEFAULTS[2], item: pick("3p-5h", /claude|gpt|partner|3p/i, /5h|five\s*hour/i) },
+          { ...SLOT_DEFAULTS[3], item: pick("3p-weekly", /claude|gpt|partner|3p/i, /week/i) },
+        ];
+
+        if (mapped.every((s) => !s.item) && list.length > 0) {
+          for (let i = 0; i < 4 && i < list.length; i += 1) {
+            mapped[i].item = list[i];
+          }
+        }
+        return mapped;
+      }
+
+      function renderGauges() {
+        uiState.slots.forEach((slot, idx) => {
+          const el = gaugeEls[idx];
+          if (!el) return;
+          const arc = el.querySelector(".hud-gauge-arc");
+          const pct =
+            slot.item && typeof slot.item.remainingPercent === "number"
+              ? Math.max(0, Math.min(100, slot.item.remainingPercent))
+              : null;
+
+          if (pct === null) {
+            arc.style.strokeDashoffset = String(CIRCUMFERENCE);
+            el.classList.remove("is-alert");
+            return;
+          }
+
+          const offset = CIRCUMFERENCE * (1 - pct / 100);
+          arc.style.strokeDashoffset = offset.toFixed(2);
+          el.classList.toggle("is-alert", pct <= 15);
+        });
+      }
+
+      function getEffectiveHoveredSlot() {
+        return uiState.domHoveredSlot !== null ? uiState.domHoveredSlot : uiState.hostHoveredSlot;
+      }
+
+      function renderTooltip() {
+        const activeSlot = getEffectiveHoveredSlot();
+        if (activeSlot !== null) {
+          const slot = uiState.slots[activeSlot];
+          if (slot) {
+            tooltipEl.hidden = false;
+            if (slot.item && typeof slot.item.remainingPercent === "number") {
+              const resetTxt = formatCompactReset(slot.item.resetAt, slot.item.remainingPercent);
+              tooltipEl.textContent = `${slot.label} · ${slot.item.remainingPercent}% · ${resetTxt}`;
+            } else {
+              tooltipEl.textContent = `${slot.label} · 暂无数据`;
+            }
+            reportSize();
+            return;
+          }
+        }
+
+        if (uiState.cooldownSec > 0) {
+          tooltipEl.hidden = false;
+          tooltipEl.textContent = `冷却保护 ${uiState.cooldownSec}s`;
+          reportSize();
+          return;
+        }
+
+        if (uiState.snapshot && uiState.snapshot.status !== "ok" && !uiState.snapshot.isDemo) {
+          tooltipEl.hidden = false;
+          tooltipEl.textContent =
+            uiState.snapshot.status === "auth_required" ? "请登录 agy" : "查询异常 · 右键刷新";
+          reportSize();
+          return;
+        }
+
+        tooltipEl.hidden = true;
+        reportSize();
+      }
+
+      function renderSnapshot(snap) {
+        uiState.snapshot = snap;
+        uiState.slots = mapBucketsToFourGauges(snap?.quotas);
+        renderGauges();
+        renderTooltip();
+      }
+
+      function reportSize() {
+        requestAnimationFrame(() => {
+          const rect = shell.getBoundingClientRect();
+          postToHost({
+            action: "resize",
+            width: Math.ceil(rect.width),
+            height: Math.ceil(rect.height),
+          });
+        });
+      }
+
+      window.__setHostPointer = function (x, y) {
+        if (x < 0 || y < 0) {
+          shell.classList.remove("is-hovered");
+          uiState.hostHoveredSlot = null;
+          gaugeEls.forEach((el) => el.classList.remove("is-hovered"));
+          renderTooltip();
+          return;
+        }
+
+        shell.classList.add("is-hovered");
+        let matchedSlot = null;
+        gaugeEls.forEach((el, idx) => {
+          const r = el.getBoundingClientRect();
+          const pad = 3;
+          const inside =
+            x >= r.left - pad &&
+            x <= r.right + pad &&
+            y >= r.top - pad &&
+            y <= r.bottom + pad;
+          el.classList.toggle("is-hovered", inside);
+          if (inside) matchedSlot = idx;
+        });
+
+        if (uiState.hostHoveredSlot !== matchedSlot) {
+          uiState.hostHoveredSlot = matchedSlot;
+          renderTooltip();
+        }
+      };
+
+      window.__updateQuota = function (snapshot) {
+        renderSnapshot(snapshot);
+      };
+
+      window.__applyBase64Quota = function (b64) {
+        try {
+          const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+          const jsonStr = new TextDecoder("utf-8").decode(bytes);
+          renderSnapshot(JSON.parse(jsonStr));
+        } catch {
+          renderSnapshot({ status: "error", quotas: [] });
+        }
+      };
+
+      window.__setHudState = function (next) {
+        if (typeof next?.pinned === "boolean") {
+          uiState.pinned = next.pinned;
+        }
+        if (typeof next?.loading === "boolean") {
+          uiState.loading = next.loading;
+        }
+        if (typeof next?.cooldownSec === "number") {
+          uiState.cooldownSec = next.cooldownSec;
+        }
+        renderTooltip();
+      };
+
+      window.__setPetState = function (state, runCount) {
+        uiState.hostPetState = state === "working" ? "working" : "idle";
+        uiState.activeRunCount = Number.isFinite(Number(runCount)) ? Math.max(0, Number(runCount)) : 0;
+        syncEffectivePetState();
+      };
+
+      window.__setHudScale = function (scale) {
+        const val = Number(scale);
+        if (!Number.isFinite(val) || val < 0.6 || val > 1.5) return;
+        uiState.scale = val;
+        document.documentElement.style.setProperty("--hud-scale", String(val));
+        reportSize();
+      };
+
+      window.__setHudPaused = function (paused) {
+        uiState.paused = Boolean(paused);
+        shell.classList.toggle("is-paused", uiState.paused);
+        if (uiState.paused) {
+          PetAnimator.clearTimers();
+          PetAnimator.clearTemporaryRigClasses();
+          if (PetAnimator.mode === "working" || uiState.demoWorking || uiState.hostPetState === "working") {
+            PetAnimator.showSprite("work_type_1", false);
+          } else {
+            PetAnimator.idleAction = "none";
+            PetAnimator.showSprite("idle_stand", false);
+          }
+        } else if (PetAnimator.mode === "working") {
+          PetAnimator.scheduleTypingTick();
+        } else if (PetAnimator.mode === "idle") {
+          PetAnimator.scheduleBlink();
+          PetAnimator.schedulePassivePose();
+        }
+      };
+
+      // Local live countdown refresh (every 30s) when tooltip is visible
+      setInterval(() => {
+        if (!tooltipEl.hidden) {
+          renderTooltip();
+        }
+      }, 30000);
+
+      window.__setDemoWorking = function (flag) {
+        uiState.demoWorking = Boolean(flag);
+        syncEffectivePetState();
+      };
+
+      window.__setPetDragging = function (dragging) {
+        if (dragging) {
+          PetAnimator.startDragging();
+        } else {
+          PetAnimator.stopDragging();
+        }
+      };
+
+      window.__setPetDragVelocity = function (vx) {
+        PetAnimator.applyDragVelocity(vx);
+      };
+
+      petRig.addEventListener("click", () => {
+        if (PetAnimator.isDragging) return;
+        const isWorkingNow =
+          PetAnimator.mode === "working" || PetAnimator.mode === "suiting_up";
+        if (isWorkingNow) {
+          window.QUOTA_PET_INTERACTIONS.onWorkingClick();
+        } else {
+          window.QUOTA_PET_INTERACTIONS.onIdleClick();
+        }
+      });
+
+      gaugeEls.forEach((el, idx) => {
+        el.addEventListener("mouseenter", () => {
+          uiState.domHoveredSlot = idx;
+          renderTooltip();
+        });
+        el.addEventListener("mouseleave", () => {
+          if (uiState.domHoveredSlot === idx) {
+            uiState.domHoveredSlot = null;
+            renderTooltip();
+          }
+        });
+      });
+
+      const ro = new ResizeObserver(() => reportSize());
+      ro.observe(shell);
+      reportSize();
+    })();
+  </script>
+</body>
+</html>

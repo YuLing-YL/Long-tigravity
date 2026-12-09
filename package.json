@@ -1,0 +1,17 @@
+{
+  "name": "long-tigravity-workspace",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Long-tigravity — Transparent animated desktop pet & real-time quota monitor plugin for Google Antigravity.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/long-tigravity.test.mjs"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.7.5",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "esbuild": "^0.28.2",
+    "zod": "^4.0.0"
+  }
+}

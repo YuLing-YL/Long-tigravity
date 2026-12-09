@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "quota": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/dist/server.cjs"],
+      "env": {
+        "QUOTA_APP_HTML": "${PLUGIN_ROOT}/dist/app.html",
+        "QUOTA_HUD_BIN": "${PLUGIN_ROOT}/dist/quota-hud",
+        "QUOTA_HUD_HTML": "${PLUGIN_ROOT}/dist/hud.html",
+        "QUOTA_HUD_REFRESH_SEC": "300",
+        "QUOTA_HUD_WORKING_REFRESH_SEC": "30",
+        "QUOTA_HUD_PID_FILE": "${PLUGIN_DATA}/hud.pid",
+        "QUOTA_HUD_ACTIVITY_FILE": "${PLUGIN_DATA}/activity.json",
+        "QUOTA_HUD_STATE_FILE": "${PLUGIN_DATA}/hud-state.json",
+        "QUOTA_HISTORY_FILE": "${PLUGIN_DATA}/history.json",
+        "QUOTA_CACHE_TTL_SEC": "30",
+        "QUOTA_MIN_COOLDOWN_SEC": "10"
+      }
+    }
+  }
+}
