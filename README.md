@@ -2,20 +2,26 @@
 
 [English README](README.en.md) · [安装指南](docs/installation.md) · [自定义与换肤](docs/customization.md) · [架构设计](docs/architecture.md)
 
-**Long-tigravity** 是一个专为 **Google Antigravity（macOS）** 打造的开源桌面宠物与模型额度监控插件：一个会穿西装帮你敲代码、能被提溜晃动、会在桌面上捧腹大笑和跳「奶蛙摇」的透明 3D 桌面小宠，配合极简四圆环实时监测额度与消耗趋势。
+**Long-tigravity** 是一个专为 **Google Antigravity（macOS & Windows）** 打造的开源桌面宠物与模型额度监控插件：一个会穿西装帮你敲代码、能被提溜晃动、会在桌面上捧腹大笑和跳「奶蛙摇」的透明 3D 桌面小宠，配合极简四圆环实时监测额度与消耗趋势。
 
 ---
 
 ## 一句话安装（复制发给 Antigravity 自动安装）
 
-不需要自己敲命令，直接把下面这句话发给你的 **Google Antigravity** 对话框即可自动克隆、构建并完成安装（将 `<仓库地址>` 替换为你的 GitHub 仓库 URL）：
+不需要自己敲命令，直接把下面这句话发给你的 **Google Antigravity** 对话框即可根据当前系统（macOS 或 Windows）自动克隆、构建并完成安装（将 `<仓库地址>` 替换为你的 GitHub 仓库 URL）：
 
-> 请帮我从 `<仓库地址>` 安装并启用 **Long-tigravity** Antigravity 插件：克隆仓库后运行 `./install.sh` 完成构建与软链安装，调用 `agy plugin validate --strict` 校验，然后帮我启动悬浮窗。
+> 请帮我从 `<仓库地址>` 安装并启用 **Long-tigravity** Antigravity 插件：克隆仓库后，macOS 运行 `./install.sh`、Windows 运行 `.\install.ps1` 完成构建与挂载，如提供 `agy` 则调用 `agy plugin validate --strict` 校验，然后帮我启动悬浮窗。
 
 如果已经在本地克隆本仓库，也可以直接执行：
 
+**macOS:**
 ```bash
 chmod +x install.sh && ./install.sh
+```
+
+**Windows (PowerShell):**
+```powershell
+.\install.ps1
 ```
 
 安装完成后，在 Antigravity 中发送 `/quota-hud` 即可唤醒桌面小宠。
@@ -24,7 +30,7 @@ chmod +x install.sh && ./install.sh
 
 ## 核心特性
 
-- **极简全透明桌面小宠（零按钮视野）**：基于原生 Swift `NSPanel + WKWebView` 实现，无 Dock 图标、无边框、无常驻按钮，只在 Antigravity 桌面端处于前台时自动悬浮，切走自动隐藏。
+- **双平台原生全透明桌面小宠（零按钮视野）**：macOS 采用原生 Swift `NSPanel + WKWebView`（无 Dock 图标），Windows 采用原生 .NET 8 WPF `WebView2CompositionControl`（DirectComposition 透明合成、无任务栏图标），仅在 Antigravity 处于前台时自动悬浮，切走自动隐藏。
 - **动态工作状态与并发加速**：通过非阻塞 `PreInvocation` / `Stop` Hook 同步会话状态与服务端地址并结合本地 `ConversationService` 查询——Antigravity 运行任务时自动穿西装坐到电脑前敲键盘（多任务并发 ≥2 个时打字更快），任务结束后脱回休闲装。
 - **丰富的物理与交互动作**：
   - **空闲单击**：50% 随机锁定「捧腹大笑（5 帧 3D 连贯动作）」或「奶蛙摇独舞（6 帧搓手摇摆）」，播完前连点不互切，4.5 秒内连续点 ≥4 次触发「红温生气（红头 + 冒白烟 + `💢`）」。
@@ -52,19 +58,21 @@ chmod +x install.sh && ./install.sh
 .
 ├── README.md                    # 中文主文档
 ├── README.en.md                 # English README
-├── install.sh                   # 一键构建、测试与安装脚本
+├── install.sh                   # macOS 一键构建、测试与软链安装脚本
+├── install.ps1                  # Windows 一键构建 / 下载预编译 HUD 与挂载脚本
+├── .github/workflows/           # macOS + Windows CI 与 Release 自动化发布
 ├── docs/
 │   ├── architecture.md          # 架构、刷新调度与安全 Hook 机制
 │   ├── customization.md         # 修改动作、配色、WebP 打包与二创指南
-│   └── installation.md          # 详细安装、升级与常见问题排查
+│   └── installation.md          # 双平台详细安装、升级与常见问题排查
 ├── src/
-│   ├── server.mjs               # MCP 服务、状态持久化与悬浮窗生命周期
+│   ├── server.mjs               # 跨平台 MCP 服务、状态持久化与悬浮窗生命周期
 │   ├── activity-hook.mjs        # 非阻塞 PreInvocation / Stop 状态采集
 │   ├── quota-provider.mjs       # agy usage --json 解析、缓存与冷却保护
 │   ├── history-store.mjs        # 本地采样历史与消耗速率 / 耗尽时间估算
 │   ├── ui/                      # 侧边栏 & 内联 MCP App 界面（含趋势折线）
-│   └── hud/                     # Swift macOS 透明悬浮窗、Web 前端与 29 张动作素材
-├── scripts/                     # esbuild / swiftc / WebP 打包脚本与 Vision 抠图工具
+│   └── hud/                     # macOS Swift + Windows WPF/WebView2 悬浮窗、Web 前端与贴图素材
+├── scripts/                     # esbuild / swiftc / dotnet / WebP 打包脚本与抠图工具
 ├── test/                        # 自动化单元与 MCP 冒烟测试
 └── long-tigravity/              # 标准 Antigravity 插件分发目录（plugin.json/hooks/skills）
 ```

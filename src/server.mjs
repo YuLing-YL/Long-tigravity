@@ -23,55 +23,106 @@ function getBaseDir() {
   return path.resolve(typeof __dirname === "string" ? __dirname : path.dirname(process.argv[1] || "."));
 }
 
-function getPluginDataDir() {
-  if (process.env.PLUGIN_DATA) {
-    return path.resolve(process.env.PLUGIN_DATA);
+function getPluginDataDir(env = process.env, platform = process.platform) {
+  const pathApi = platform === "win32" ? path.win32 : path;
+  if (env.PLUGIN_DATA) {
+    return pathApi.resolve(env.PLUGIN_DATA);
   }
-  return path.resolve(os.homedir(), ".gemini", "antigravity", "plugin_data", "long-tigravity");
+  const homeDir = env.USERPROFILE || env.HOME || os.homedir();
+  return pathApi.resolve(homeDir, ".gemini", "antigravity", "plugin_data", "long-tigravity");
 }
 
-function resolveHudPaths() {
+function resolveHudBinPath(rawEnvBin, baseDir, platform = process.platform) {
+  const isWin = platform === "win32";
+  const pathApi = isWin ? path.win32 : path;
+  if (!rawEnvBin) {
+    return pathApi.resolve(baseDir, isWin ? "quota-hud.exe" : "quota-hud");
+  }
+  const resolved = pathApi.resolve(rawEnvBin);
+  if (!isWin || resolved.toLowerCase().endsWith(".exe")) {
+    return resolved;
+  }
+  const withExe = `${resolved}.exe`;
+  if (fsSync.existsSync(withExe) || !fsSync.existsSync(resolved)) {
+    return withExe;
+  }
+  return resolved;
+}
+
+export function resolveHudPaths(env = process.env, platform = process.platform) {
+  const isWin = platform === "win32";
+  const pathApi = isWin ? path.win32 : path;
   const baseDir = getBaseDir();
-  const pluginDataDir = getPluginDataDir();
-  const pidFile = process.env.QUOTA_HUD_PID_FILE
-    ? path.resolve(process.env.QUOTA_HUD_PID_FILE)
-    : path.resolve(pluginDataDir, "hud.pid");
-  const activityFile = process.env.QUOTA_HUD_ACTIVITY_FILE || process.env.LONG_TIGRAVITY_ACTIVITY_FILE
-    ? path.resolve(process.env.QUOTA_HUD_ACTIVITY_FILE || process.env.LONG_TIGRAVITY_ACTIVITY_FILE)
-    : path.resolve(pluginDataDir, "activity.json");
-  const stateFile = process.env.QUOTA_HUD_STATE_FILE
-    ? path.resolve(process.env.QUOTA_HUD_STATE_FILE)
-    : path.resolve(pluginDataDir, "hud-state.json");
-  const historyFile = process.env.QUOTA_HISTORY_FILE
-    ? path.resolve(process.env.QUOTA_HISTORY_FILE)
-    : path.resolve(pluginDataDir, "history.json");
+  const pluginDataDir = getPluginDataDir(env, platform);
+  const pidFile = env.QUOTA_HUD_PID_FILE
+    ? pathApi.resolve(env.QUOTA_HUD_PID_FILE)
+    : pathApi.resolve(pluginDataDir, "hud.pid");
+  const activityFile =
+    env.QUOTA_HUD_ACTIVITY_FILE || env.LONG_TIGRAVITY_ACTIVITY_FILE
+      ? pathApi.resolve(env.QUOTA_HUD_ACTIVITY_FILE || env.LONG_TIGRAVITY_ACTIVITY_FILE)
+      : pathApi.resolve(pluginDataDir, "activity.json");
+  const stateFile = env.QUOTA_HUD_STATE_FILE
+    ? pathApi.resolve(env.QUOTA_HUD_STATE_FILE)
+    : pathApi.resolve(pluginDataDir, "hud-state.json");
+  const historyFile = env.QUOTA_HISTORY_FILE
+    ? pathApi.resolve(env.QUOTA_HISTORY_FILE)
+    : pathApi.resolve(pluginDataDir, "history.json");
 
   return {
-    hudBin: process.env.QUOTA_HUD_BIN
-      ? path.resolve(process.env.QUOTA_HUD_BIN)
-      : path.resolve(baseDir, "quota-hud"),
-    hudHtml: process.env.QUOTA_HUD_HTML
-      ? path.resolve(process.env.QUOTA_HUD_HTML)
-      : path.resolve(baseDir, "hud.html"),
+    hudBin: resolveHudBinPath(env.QUOTA_HUD_BIN, baseDir, platform),
+    hudHtml: env.QUOTA_HUD_HTML
+      ? pathApi.resolve(env.QUOTA_HUD_HTML)
+      : pathApi.resolve(baseDir, "hud.html"),
     fetcher: process.argv[1]
-      ? path.resolve(process.argv[1])
-      : path.resolve(baseDir, "server.cjs"),
+      ? pathApi.resolve(process.argv[1])
+      : pathApi.resolve(baseDir, "server.cjs"),
     pidFile,
     activityFile,
     stateFile,
     historyFile,
     refreshSec:
-      Number.isFinite(Number(process.env.QUOTA_HUD_REFRESH_SEC)) &&
-      Number(process.env.QUOTA_HUD_REFRESH_SEC) >= 30
-        ? Math.floor(Number(process.env.QUOTA_HUD_REFRESH_SEC))
+      Number.isFinite(Number(env.QUOTA_HUD_REFRESH_SEC)) &&
+      Number(env.QUOTA_HUD_REFRESH_SEC) >= 30
+        ? Math.floor(Number(env.QUOTA_HUD_REFRESH_SEC))
         : 300,
     workingRefreshSec:
-      Number.isFinite(Number(process.env.QUOTA_HUD_WORKING_REFRESH_SEC)) &&
-      Number(process.env.QUOTA_HUD_WORKING_REFRESH_SEC) >= 10
-        ? Math.floor(Number(process.env.QUOTA_HUD_WORKING_REFRESH_SEC))
+      Number.isFinite(Number(env.QUOTA_HUD_WORKING_REFRESH_SEC)) &&
+      Number(env.QUOTA_HUD_WORKING_REFRESH_SEC) >= 10
+        ? Math.floor(Number(env.QUOTA_HUD_WORKING_REFRESH_SEC))
         : 30,
-    targetBundleId: process.env.QUOTA_HUD_TARGET_BUNDLE_ID || "com.google.antigravity",
+    targetBundleId: env.QUOTA_HUD_TARGET_BUNDLE_ID || "com.google.antigravity",
+    targetProcessName: env.QUOTA_HUD_TARGET_PROCESS_NAME || "Antigravity",
   };
+}
+
+function writeAtomicSync(targetPath, content) {
+  const tmp = `${targetPath}.${process.pid}.tmp`;
+  fsSync.writeFileSync(tmp, content, { mode: 0o600 });
+  try {
+    fsSync.renameSync(tmp, targetPath);
+  } catch {
+    fsSync.writeFileSync(targetPath, content, { mode: 0o600 });
+    try {
+      fsSync.unlinkSync(tmp);
+    } catch {
+      // Ignore cleanup failure
+    }
+  }
+}
+
+async function writeAtomicAsync(targetPath, content) {
+  const tmp = `${targetPath}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, content, { mode: 0o600 });
+  try {
+    await fs.rename(tmp, targetPath);
+  } catch {
+    await fs.writeFile(targetPath, content, { mode: 0o600 });
+    try {
+      await fs.unlink(tmp);
+    } catch {
+      // Ignore cleanup failure
+    }
+  }
 }
 
 function syncLsConnectionToActivityFile(activityFile) {
@@ -97,9 +148,7 @@ function syncLsConnectionToActivityFile(activityFile) {
       lsUpdatedAt: nowIso,
       updatedAt: nowIso,
     };
-    const tmp = `${activityFile}.${process.pid}.tmp`;
-    fsSync.writeFileSync(tmp, `${JSON.stringify(next)}\n`, { mode: 0o600 });
-    fsSync.renameSync(tmp, activityFile);
+    writeAtomicSync(activityFile, `${JSON.stringify(next)}\n`);
   } catch {
     // Best-effort connection sync
   }
@@ -108,13 +157,10 @@ function syncLsConnectionToActivityFile(activityFile) {
 async function writeDesiredHudState(stateFile, desiredOpen) {
   try {
     await fs.mkdir(path.dirname(stateFile), { recursive: true });
-    const tmp = `${stateFile}.${process.pid}.tmp`;
-    await fs.writeFile(
-      tmp,
+    await writeAtomicAsync(
+      stateFile,
       `${JSON.stringify({ desiredOpen: Boolean(desiredOpen), updatedAt: new Date().toISOString() })}\n`,
-      { mode: 0o600 },
     );
-    await fs.rename(tmp, stateFile);
   } catch {
     // Ignore transient disk write failures
   }
@@ -135,6 +181,19 @@ async function isHudRunning(pidFile) {
     const rawPid = fsSync.readFileSync(pidFile, "utf8").trim();
     const pid = Number.parseInt(rawPid, 10);
     if (!Number.isFinite(pid) || pid <= 0) return { running: false, pid: null };
+
+    if (process.platform === "win32") {
+      const { stdout } = await execFileAsync(
+        "tasklist",
+        ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"],
+        { timeout: 2500, windowsHide: true },
+      );
+      if (String(stdout || "").toLowerCase().includes("quota-hud.exe")) {
+        return { running: true, pid };
+      }
+      return { running: false, pid: null };
+    }
+
     const { stdout } = await execFileAsync("ps", ["-p", String(pid), "-o", "comm="], {
       timeout: 2000,
     });
@@ -159,6 +218,7 @@ async function startFloatingHud({ persistDesired = true } = {}) {
     refreshSec,
     workingRefreshSec,
     targetBundleId,
+    targetProcessName,
   } = resolveHudPaths();
 
   syncLsConnectionToActivityFile(activityFile);
@@ -179,6 +239,10 @@ async function startFloatingHud({ persistDesired = true } = {}) {
   }
 
   if (!fsSync.existsSync(hudBin)) {
+    const missingHint =
+      process.platform === "win32"
+        ? `未找到 Windows 悬浮窗可执行文件: ${hudBin}。请运行 install.ps1 下载预编译 quota-hud.exe，或安装 .NET 8 SDK 后运行 npm run build。`
+        : `未找到悬浮窗可执行文件: ${hudBin}，请先运行 npm run build。`;
     return {
       running: false,
       alreadyRunning: false,
@@ -187,7 +251,7 @@ async function startFloatingHud({ persistDesired = true } = {}) {
       refreshSec,
       workingRefreshSec,
       htmlPath: hudHtml,
-      error: `未找到悬浮窗可执行文件: ${hudBin}，请先运行 npm run build。`,
+      error: missingHint,
     };
   }
 
@@ -214,10 +278,13 @@ async function startFloatingHud({ persistDesired = true } = {}) {
       String(workingRefreshSec),
       "--target-bundle-id",
       targetBundleId,
+      "--target-process-name",
+      targetProcessName,
     ],
     {
       detached: true,
       stdio: "ignore",
+      windowsHide: true,
       env: process.env,
     },
   );
@@ -254,10 +321,22 @@ async function stopFloatingHud() {
   await writeDesiredHudState(stateFile, false);
   const status = await isHudRunning(pidFile);
   if (status.running && status.pid) {
+    let killed = false;
     try {
-      process.kill(status.pid, "SIGTERM");
+      process.kill(status.pid, process.platform === "win32" ? undefined : "SIGTERM");
+      killed = true;
     } catch {
-      // Process may have exited already
+      killed = false;
+    }
+    if (!killed && process.platform === "win32") {
+      try {
+        await execFileAsync("taskkill", ["/PID", String(status.pid), "/T", "/F"], {
+          timeout: 2500,
+          windowsHide: true,
+        });
+      } catch {
+        // Ignore termination failures
+      }
     }
   }
   try {

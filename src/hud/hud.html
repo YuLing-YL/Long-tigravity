@@ -99,9 +99,13 @@
 
       function postToHost(payload) {
         try {
-          window.webkit?.messageHandlers?.hud?.postMessage(payload);
+          if (window.webkit?.messageHandlers?.hud) {
+            window.webkit.messageHandlers.hud.postMessage(payload);
+          } else if (window.chrome?.webview) {
+            window.chrome.webview.postMessage(payload);
+          }
         } catch {
-          // Ignore outside WKWebView
+          // Ignore outside native webview
         }
       }
 
@@ -912,8 +916,46 @@
         PetAnimator.applyDragVelocity(vx);
       };
 
+      let winDragPending = false;
+      let winDragStartX = 0;
+      let winDragStartY = 0;
+      let winSuppressNextClick = false;
+
+      if (window.chrome?.webview) {
+        document.addEventListener("mousedown", (e) => {
+          if (e.button !== 0) return;
+          winDragPending = true;
+          winDragStartX = e.screenX;
+          winDragStartY = e.screenY;
+        });
+
+        document.addEventListener("mousemove", (e) => {
+          if (!winDragPending) return;
+          if (Math.hypot(e.screenX - winDragStartX, e.screenY - winDragStartY) > 2) {
+            winDragPending = false;
+            winSuppressNextClick = true;
+            postToHost({ action: "dragStart" });
+          }
+        });
+
+        document.addEventListener("mouseup", () => {
+          winDragPending = false;
+          if (winSuppressNextClick) {
+            setTimeout(() => {
+              winSuppressNextClick = false;
+            }, 120);
+          }
+        });
+
+        document.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          winDragPending = false;
+          postToHost({ action: "contextMenu", screenX: e.screenX, screenY: e.screenY });
+        });
+      }
+
       petRig.addEventListener("click", () => {
-        if (PetAnimator.isDragging) return;
+        if (PetAnimator.isDragging || winSuppressNextClick) return;
         const isWorkingNow =
           PetAnimator.mode === "working" || PetAnimator.mode === "suiting_up";
         if (isWorkingNow) {

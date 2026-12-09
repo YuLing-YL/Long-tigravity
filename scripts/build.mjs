@@ -47,22 +47,34 @@ const PET_SPRITE_KEYS = [
 ];
 
 function findFfmpeg() {
-  const candidates = [
-    process.env.FFMPEG_BIN,
-    path.join(os.homedir(), ".local", "bin", "ffmpeg"),
-    "/opt/homebrew/bin/ffmpeg",
-    "/usr/local/bin/ffmpeg",
-  ].filter(Boolean);
+  const isWin = process.platform === "win32";
+  const binName = isWin ? "ffmpeg.exe" : "ffmpeg";
+  const candidates = isWin
+    ? [
+        process.env.FFMPEG_BIN,
+        path.join(os.homedir(), ".local", "bin", binName),
+        "C:\\ffmpeg\\bin\\ffmpeg.exe",
+      ].filter(Boolean)
+    : [
+        process.env.FFMPEG_BIN,
+        path.join(os.homedir(), ".local", "bin", binName),
+        "/opt/homebrew/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg",
+      ].filter(Boolean);
 
   for (const cand of candidates) {
     try {
-      fsSync.accessSync(cand, fsSync.constants.X_OK);
-      return cand;
+      if (isWin) {
+        if (fsSync.statSync(cand).isFile()) return cand;
+      } else {
+        fsSync.accessSync(cand, fsSync.constants.X_OK);
+        return cand;
+      }
     } catch {
       // Continue searching
     }
   }
-  return "ffmpeg";
+  return binName;
 }
 
 async function encodeWebpBuffer(ffmpegBin, pngPath) {
@@ -188,22 +200,85 @@ async function main() {
   const hudHtmlOut = path.join(distDir, "hud.html");
   await fs.writeFile(hudHtmlOut, finalHudHtml, "utf8");
 
-  // 4. Compile native macOS floating HUD (NSPanel + WKWebView)
-  const swiftSrc = path.join(rootDir, "src", "hud", "QuotaHud.swift");
-  const hudBinOut = path.join(distDir, "quota-hud");
-  await execFileAsync(
-    "swiftc",
-    ["-O", "-framework", "Cocoa", "-framework", "WebKit", swiftSrc, "-o", hudBinOut],
-    { maxBuffer: 4 * 1024 * 1024 },
-  );
-  await fs.chmod(hudBinOut, 0o755);
+  // 4. Compile native floating HUD for the current OS (macOS Swift / Windows .NET 8 WPF + WebView2)
+  let builtHudPath = null;
+  if (process.platform === "darwin") {
+    const swiftSrc = path.join(rootDir, "src", "hud", "QuotaHud.swift");
+    const hudBinOut = path.join(distDir, "quota-hud");
+    await execFileAsync(
+      "swiftc",
+      ["-O", "-framework", "Cocoa", "-framework", "WebKit", swiftSrc, "-o", hudBinOut],
+      { maxBuffer: 4 * 1024 * 1024 },
+    );
+    await fs.chmod(hudBinOut, 0o755);
+    builtHudPath = hudBinOut;
+  } else if (process.platform === "win32") {
+    const hudExeOut = path.join(distDir, "quota-hud.exe");
+    if (process.env.LONG_TIGRAVITY_SKIP_HUD_BUILD === "1") {
+      console.log("Skipped Windows HUD build (LONG_TIGRAVITY_SKIP_HUD_BUILD=1).");
+      if (fsSync.existsSync(hudExeOut)) builtHudPath = hudExeOut;
+    } else {
+      let hasDotnet8 = false;
+      try {
+        const { stdout } = await execFileAsync("dotnet", ["--list-sdks"], {
+          timeout: 8000,
+          windowsHide: true,
+        });
+        hasDotnet8 = /^(?:8|9|10)\./m.test(String(stdout || ""));
+      } catch {
+        hasDotnet8 = false;
+      }
 
-  const [serverStat, hookStat, htmlStat, hudHtmlStat, hudBinStat] = await Promise.all([
+      if (hasDotnet8) {
+        const rid =
+          process.env.LONG_TIGRAVITY_WIN_RID ||
+          (process.arch === "arm64" ? "win-arm64" : "win-x64");
+        const selfContained = process.env.LONG_TIGRAVITY_WIN_SELF_CONTAINED === "1" ? "true" : "false";
+        const csprojPath = path.join(rootDir, "src", "hud", "win", "QuotaHudWin.csproj");
+        const tmpPublishDir = await fs.mkdtemp(path.join(os.tmpdir(), "lt-win-hud-"));
+        try {
+          await execFileAsync(
+            "dotnet",
+            [
+              "publish",
+              csprojPath,
+              "-c",
+              "Release",
+              "-r",
+              rid,
+              "--self-contained",
+              selfContained,
+              "-p:PublishSingleFile=true",
+              "-p:IncludeNativeLibrariesForSelfExtract=true",
+              "-p:EnableCompressionInSingleFile=true",
+              "-o",
+              tmpPublishDir,
+            ],
+            { maxBuffer: 8 * 1024 * 1024, windowsHide: true },
+          );
+          await fs.copyFile(path.join(tmpPublishDir, "quota-hud.exe"), hudExeOut);
+          builtHudPath = hudExeOut;
+        } finally {
+          await fs.rm(tmpPublishDir, { recursive: true, force: true });
+        }
+      } else if (fsSync.existsSync(hudExeOut)) {
+        builtHudPath = hudExeOut;
+        console.log("Notice: .NET 8 SDK not found; kept existing long-tigravity/dist/quota-hud.exe.");
+      } else {
+        console.log(
+          "Notice: .NET 8+ SDK not found. Sidebar & inline tools are ready; run install.ps1 to download prebuilt quota-hud.exe or install SDK via `winget install Microsoft.DotNet.SDK.8`.",
+        );
+      }
+    }
+  } else {
+    console.log(`Notice: Native floating HUD is only built on macOS/Windows (current: ${process.platform}).`);
+  }
+
+  const [serverStat, hookStat, htmlStat, hudHtmlStat] = await Promise.all([
     fs.stat(serverOut),
     fs.stat(hookOut),
     fs.stat(htmlOut),
     fs.stat(hudHtmlOut),
-    fs.stat(hudBinOut),
   ]);
   const maxHtmlBytes = 10 * 1024 * 1024;
   if (htmlStat.size >= maxHtmlBytes) {
@@ -216,7 +291,10 @@ async function main() {
   console.log(
     `Built ${path.relative(rootDir, hudHtmlOut)} (${(hudHtmlStat.size / 1024).toFixed(1)} KiB, sprites=${spritePayload.format})`,
   );
-  console.log(`Built ${path.relative(rootDir, hudBinOut)} (${(hudBinStat.size / 1024).toFixed(1)} KiB)`);
+  if (builtHudPath) {
+    const hudBinStat = await fs.stat(builtHudPath);
+    console.log(`Built ${path.relative(rootDir, builtHudPath)} (${(hudBinStat.size / 1024).toFixed(1)} KiB)`);
+  }
 }
 
 main().catch((err) => {

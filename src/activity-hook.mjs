@@ -101,9 +101,19 @@ async function main() {
       if (prev.lsUpdatedAt) next.lsUpdatedAt = prev.lsUpdatedAt;
     }
 
+    const payloadText = `${JSON.stringify(next)}\n`;
     const tmpFile = `${activityFile}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpFile, `${JSON.stringify(next)}\n`, { mode: 0o600 });
-    fs.renameSync(tmpFile, activityFile);
+    fs.writeFileSync(tmpFile, payloadText, { mode: 0o600 });
+    try {
+      fs.renameSync(tmpFile, activityFile);
+    } catch {
+      fs.writeFileSync(activityFile, payloadText, { mode: 0o600 });
+      try {
+        fs.unlinkSync(tmpFile);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
   } catch {
     // Hook must remain strictly non-blocking and fail-open.
   }

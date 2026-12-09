@@ -31,38 +31,58 @@ function truncateText(text, maxLen) {
   return `${cleaned.slice(0, maxLen - 3)}...`;
 }
 
-function isExecutableFile(filePath) {
+function isExecutableFile(filePath, platform = process.platform) {
   try {
+    if (!fs.statSync(filePath).isFile()) return false;
+    if (platform === "win32") return true;
     fs.accessSync(filePath, fs.constants.X_OK);
-    return fs.statSync(filePath).isFile();
+    return true;
   } catch {
     return false;
   }
 }
 
 /**
- * Locate the `agy` CLI executable from AGY_BIN, PATH, or standard macOS/Linux paths.
+ * Locate the `agy` CLI executable from AGY_BIN, PATH, or standard macOS/Linux/Windows paths.
  */
-export function findAgyBinary(env = process.env) {
-  if (env.AGY_BIN && isExecutableFile(env.AGY_BIN)) {
+export function findAgyBinary(env = process.env, platform = process.platform) {
+  if (env.AGY_BIN && isExecutableFile(env.AGY_BIN, platform)) {
     return env.AGY_BIN;
   }
 
-  const pathDirs = (env.PATH || "").split(path.delimiter).filter(Boolean);
-  const homeDir = env.HOME || os.homedir();
-  const candidates = [
-    ...pathDirs.map((dir) => path.join(dir, "agy")),
-    path.join(homeDir, ".local", "bin", "agy"),
-    "/opt/homebrew/bin/agy",
-    "/usr/local/bin/agy",
-  ];
+  const isWin = platform === "win32";
+  const pathApi = process.platform === "win32" ? path.win32 : path;
+  const rawPath = env.PATH || env.Path || "";
+  const pathDirs = rawPath.split(isWin ? ";" : path.delimiter).filter(Boolean);
+  const homeDir = env.USERPROFILE || env.HOME || os.homedir();
 
+  const searchDirs = isWin
+    ? [
+        ...pathDirs,
+        pathApi.join(homeDir, ".local", "bin"),
+        env.LOCALAPPDATA ? pathApi.join(env.LOCALAPPDATA, "Programs", "antigravity") : null,
+        env.LOCALAPPDATA ? pathApi.join(env.LOCALAPPDATA, "antigravity", "bin") : null,
+        env.APPDATA ? pathApi.join(env.APPDATA, "npm") : null,
+      ].filter(Boolean)
+    : [
+        ...pathDirs,
+        pathApi.join(homeDir, ".local", "bin"),
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+      ];
+
+  const fileNames = isWin ? ["agy.exe", "agy.cmd", "agy.bat", "agy"] : ["agy"];
   const seen = new Set();
-  for (const candidate of candidates) {
-    if (seen.has(candidate)) continue;
-    seen.add(candidate);
-    if (isExecutableFile(candidate)) {
-      return candidate;
+
+  for (const dir of searchDirs) {
+    for (const name of fileNames) {
+      const candidate = pathApi.join(dir, name);
+      const normKey = isWin ? candidate.toLowerCase() : candidate;
+      if (seen.has(normKey)) continue;
+      seen.add(normKey);
+      if (isExecutableFile(candidate, platform)) {
+        return candidate;
+      }
     }
   }
   return null;
@@ -719,12 +739,15 @@ export function createQuotaProvider(options = {}) {
   }
 
   async function runCliUsage(agyPath) {
+    const execOptions = {
+      timeout: timeoutMs,
+      maxBuffer: 1024 * 1024,
+      env,
+      windowsHide: true,
+      ...(process.platform === "win32" && /\.(cmd|bat)$/i.test(agyPath) ? { shell: true } : {}),
+    };
     try {
-      const { stdout = "", stderr = "" } = await execFileFn(agyPath, ["usage", "--json"], {
-        timeout: timeoutMs,
-        maxBuffer: 1024 * 1024,
-        env,
-      });
+      const { stdout = "", stderr = "" } = await execFileFn(agyPath, ["usage", "--json"], execOptions);
       return { ok: true, formatHint: "json", stdout: String(stdout), stderr: String(stderr) };
     } catch (err) {
       const stdout = String(err?.stdout || "");
@@ -733,11 +756,7 @@ export function createQuotaProvider(options = {}) {
 
       if (isUnknownFlagError(combined)) {
         try {
-          const fallback = await execFileFn(agyPath, ["usage"], {
-            timeout: timeoutMs,
-            maxBuffer: 1024 * 1024,
-            env,
-          });
+          const fallback = await execFileFn(agyPath, ["usage"], execOptions);
           return {
             ok: true,
             formatHint: "text",
@@ -770,7 +789,7 @@ export function createQuotaProvider(options = {}) {
         status: "cli_missing",
         message: "未检测到本机 `agy` CLI，无法直接拉取实时额度（当前 Antigravity 桌面端插件暂未提供公开的宿主额度读取 API）。",
         hints: [
-          "安装 Antigravity CLI：`curl -fsSL https://antigravity.google/cli/install.sh | bash`",
+          "macOS / Linux 安装 Antigravity CLI：`curl -fsSL https://antigravity.google/cli/install.sh | bash`；Windows 请按官方指引安装 `agy` 并确保其在 PATH 中。",
           "安装后在终端运行一次 `agy` 完成账号登录，即可在本插件中查看实时剩余额度与重置时间。",
           "在完成 CLI 安装前，你也可以先点击「示例预览」查看面板布局与样式效果，或在 Antigravity Settings 页面查看官方额度。",
         ],

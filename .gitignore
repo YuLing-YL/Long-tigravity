@@ -1,5 +1,9 @@
 node_modules/
 long-tigravity/dist/
+src/hud/win/bin/
+src/hud/win/obj/
+publish/
+artifacts/
 .DS_Store
 *.log
 *.tmp

@@ -2,20 +2,26 @@
 
 [中文文档](README.md) · [Installation Guide](docs/installation.md) · [Customization Guide](docs/customization.md) · [Architecture](docs/architecture.md)
 
-**Long-tigravity** is an open-source **Google Antigravity (macOS)** plugin featuring a transparent animated 3D desktop pet and four minimal quota rings—without ever leaving clutter or permanent buttons on your screen.
+**Long-tigravity** is an open-source **Google Antigravity (macOS & Windows)** plugin featuring a transparent animated 3D desktop pet and four minimal quota rings—without ever leaving clutter or permanent buttons on your screen.
 
 ---
 
 ## One-Sentence Install (Send to Antigravity)
 
-Copy and send this single sentence to your **Google Antigravity** chat (replace `<REPO_URL>` with your GitHub repository URL) and Antigravity will install everything automatically:
+Copy and send this single sentence to your **Google Antigravity** chat (replace `<REPO_URL>` with your GitHub repository URL) and Antigravity will detect your OS and install everything automatically:
 
-> Please install and enable the **Long-tigravity** Antigravity plugin from `<REPO_URL>`: clone the repo, run `./install.sh` to build and link it, verify with `agy plugin validate --strict`, and open the floating HUD for me.
+> Please install and enable the **Long-tigravity** Antigravity plugin from `<REPO_URL>`: clone the repo, run `./install.sh` on macOS or `.\install.ps1` on Windows to build and mount it, verify with `agy plugin validate --strict` if `agy` is available, and open the floating HUD for me.
 
-Or run manually on macOS after cloning:
+Or run manually after cloning:
 
+**macOS:**
 ```bash
 chmod +x install.sh && ./install.sh
+```
+
+**Windows (PowerShell):**
+```powershell
+.\install.ps1
 ```
 
 Then type `/quota-hud` inside Antigravity to wake up your desktop pet.
@@ -24,7 +30,7 @@ Then type `/quota-hud` inside Antigravity to wake up your desktop pet.
 
 ## Highlights
 
-- **Borderless, Button-Free Floating Pet HUD**: Powered by native macOS `NSPanel + WKWebView` (`.accessory` mode — no Dock icon). Automatically appears only when Antigravity is the active foreground window unless pinned.
+- **Cross-Platform Borderless Floating Pet HUD**: Powered by native Swift `NSPanel + WKWebView` on macOS and native .NET 8 WPF `WebView2CompositionControl` on Windows (per-pixel transparent DirectComposition, no Dock/taskbar clutter). Automatically appears only when Antigravity is the active foreground window unless pinned.
 - **Live Task State & Multi-Task Speedup**: Combines non-blocking `PreInvocation` / `Stop` hooks with local `ConversationService` polling so the pet puts on a suit and types at a desk whenever Antigravity runs tasks (typing faster when `>= 2` tasks run concurrently), then changes back to casual wear when finished.
 - **Playful Physics & Interactions**:
   - **Idle click**: Randomly locks either a 5-frame **belly laugh** or a 6-frame **dancing groove** (~2.6s). Extra clicks before it finishes will not cut it off; clicking `>= 4` times within 4.5s triggers **angry red-head mode** with rising steam and `💢`.
@@ -33,7 +39,7 @@ Then type `/quota-hud` inside Antigravity to wake up your desktop pet.
   - **Working click**: Poke while typing for annoyed frantic typing (escalating to fiery redhead if poked repeatedly).
 - **Minimal 20px Quota Rings & Smart Refresh**:
   - Fixed color-grouped rings for `[Gemini 5h]`, `[Gemini Weekly]`, `[3P/Claude 5h]`, and `[3P/Claude Weekly]`. Hover any ring to inspect the exact percentage and live-ticking reset countdown.
-  - Refreshes every **30s** while tasks run, **immediately** when a task ends, and every **5m** when idle. Optional macOS notification when any bucket drops `<= 15%`.
+  - Refreshes every **30s** while tasks run, **immediately** when a task ends, and every **5m** when idle. Optional native macOS/Windows system notifications when any bucket drops `<= 15%`.
 - **Native Right-Click Menu** (`Right-Click` or `Control + Left-Click`):
   - Refresh quota now
   - HUD size (`Small 80%` / `Medium 100%` / `Large 125%`)

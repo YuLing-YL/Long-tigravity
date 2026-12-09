@@ -1,9 +1,9 @@
 ---
 name: quota-hud
 description: >-
-  Start, stop, or inspect the Long-tigravity floating macOS desktop pet & quota
-  HUD over Antigravity. Use when the user runs /quota-hud or asks to show, hide,
-  or check the floating pet/quota window.
+  Start, stop, or inspect the Long-tigravity floating desktop pet & quota HUD
+  over Antigravity on macOS and Windows. Use when the user runs /quota-hud or
+  asks to show, hide, or check the floating pet/quota window.
 ---
 
 # Long-tigravity Floating Pet HUD (`/quota-hud`)

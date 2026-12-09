@@ -1,0 +1,18 @@
+<Window x:Class="LongTigravity.Hud.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Long-tigravity HUD"
+        Width="144"
+        Height="172"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        ShowActivated="False">
+    <Grid Background="Transparent">
+        <wv2:WebView2CompositionControl x:Name="WebView" />
+    </Grid>
+</Window>

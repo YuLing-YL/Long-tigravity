@@ -141,9 +141,19 @@ export function createHistoryStore(options = {}) {
     if (!filePath) return;
     try {
       fsSync.mkdirSync(path.dirname(filePath), { recursive: true });
+      const content = `${JSON.stringify(store)}\n`;
       const tmp = `${filePath}.${process.pid}.tmp`;
-      fsSync.writeFileSync(tmp, `${JSON.stringify(store)}\n`, { mode: 0o600 });
-      fsSync.renameSync(tmp, filePath);
+      fsSync.writeFileSync(tmp, content, { mode: 0o600 });
+      try {
+        fsSync.renameSync(tmp, filePath);
+      } catch {
+        fsSync.writeFileSync(filePath, content, { mode: 0o600 });
+        try {
+          fsSync.unlinkSync(tmp);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
     } catch {
       // Ignore transient disk write errors
     }

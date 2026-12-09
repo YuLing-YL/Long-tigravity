@@ -14,10 +14,12 @@ import {
 } from "../src/history-store.mjs";
 import {
   createQuotaProvider,
+  findAgyBinary,
   formatQuotaSummaryText,
   getDemoSnapshot,
   parseQuotaPayload,
 } from "../src/quota-provider.mjs";
+import { resolveHudPaths } from "../src/server.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -79,10 +81,25 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.ok(Array.isArray(activityHook.PreInvocation) && activityHook.PreInvocation.length === 1);
   assert.ok(Array.isArray(activityHook.Stop) && activityHook.Stop.length === 1);
 
-  for (const artifact of ["server.cjs", "activity-hook.cjs", "app.html", "hud.html", "quota-hud"]) {
+  const hudBinName = process.platform === "win32" ? "quota-hud.exe" : "quota-hud";
+  for (const artifact of ["server.cjs", "activity-hook.cjs", "app.html", "hud.html", hudBinName]) {
     assert.ok(fs.existsSync(path.join(pluginDir, "dist", artifact)), `Missing dist/${artifact}`);
   }
-  fs.accessSync(path.join(pluginDir, "dist", "quota-hud"), fs.constants.X_OK);
+  if (process.platform !== "win32") {
+    fs.accessSync(path.join(pluginDir, "dist", hudBinName), fs.constants.X_OK);
+  }
+
+  // Verify Windows HUD source project, installer, and GitHub workflows exist
+  const winCsproj = fs.readFileSync(path.join(rootDir, "src", "hud", "win", "QuotaHudWin.csproj"), "utf8");
+  assert.match(winCsproj, /Microsoft\.Web\.WebView2/);
+  assert.match(winCsproj, /IncludeNativeLibrariesForSelfExtract/);
+  const winMainXaml = fs.readFileSync(path.join(rootDir, "src", "hud", "win", "MainWindow.xaml"), "utf8");
+  assert.match(winMainXaml, /WebView2CompositionControl/);
+  assert.match(winMainXaml, /AllowsTransparency="True"/);
+  const winPsInstaller = fs.readFileSync(path.join(rootDir, "install.ps1"), "utf8");
+  assert.match(winPsInstaller, /Junction/);
+  assert.ok(fs.existsSync(path.join(rootDir, ".github", "workflows", "ci.yml")));
+  assert.ok(fs.existsSync(path.join(rootDir, ".github", "workflows", "release.yml")));
 
   const petSpriteDir = path.join(rootDir, "src", "hud", "pet");
   for (const name of [
@@ -135,6 +152,7 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.match(hudHtml, /suit_drag/);
   assert.match(hudHtml, /activeRunCount >= 2/);
   assert.match(hudHtml, /setInterval\(/);
+  assert.match(hudHtml, /window\.chrome\?\.webview/);
   assert.doesNotMatch(hudHtml, /scheduleGlance/);
   assert.doesNotMatch(hudHtml, /hud-controls/);
   assert.doesNotMatch(hudHtml, /hud-pet-bubble/);
@@ -503,5 +521,36 @@ test("stdio MCP server smoke test verifies Long-tigravity tools, resource URI, a
   } finally {
     child.kill("SIGTERM");
     fs.rmSync(tempData, { recursive: true, force: true });
+  }
+});
+
+test("Windows cross-platform helpers resolve agy.cmd and .exe HUD paths accurately", () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "lt-win-path-"));
+  const fakeBinDir = path.join(tempDir, "bin");
+  fs.mkdirSync(fakeBinDir, { recursive: true });
+  const agyCmdPath = path.join(fakeBinDir, "agy.cmd");
+  fs.writeFileSync(agyCmdPath, "@echo off\r\n");
+
+  try {
+    const found = findAgyBinary(
+      { Path: `${path.join(tempDir, "missing")};${fakeBinDir}`, USERPROFILE: tempDir },
+      "win32",
+    );
+    assert.equal(path.normalize(found), path.normalize(agyCmdPath));
+
+    const winPaths = resolveHudPaths(
+      { PLUGIN_DATA: tempDir, QUOTA_HUD_BIN: "C:\\plugins\\long-tigravity\\dist\\quota-hud" },
+      "win32",
+    );
+    assert.equal(winPaths.hudBin, "C:\\plugins\\long-tigravity\\dist\\quota-hud.exe");
+    assert.equal(winPaths.targetProcessName, "Antigravity");
+
+    const macPaths = resolveHudPaths(
+      { PLUGIN_DATA: tempDir, QUOTA_HUD_BIN: "/tmp/long-tigravity/dist/quota-hud" },
+      "darwin",
+    );
+    assert.equal(macPaths.hudBin, "/tmp/long-tigravity/dist/quota-hud");
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
