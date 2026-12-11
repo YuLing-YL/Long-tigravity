@@ -1,61 +1,133 @@
+<div align="center">
+
+<img src="long-tigravity/assets/logo.svg" width="84" height="84" alt="Long-tigravity Logo" />
+
 # Long-tigravity
 
-[English README](README.en.md) · [安装指南](docs/installation.md) · [自定义与换肤](docs/customization.md) · [架构设计](docs/architecture.md)
+**会帮你打工的 Google Antigravity 桌面小宠与额度监控插件 🐉**
 
-**Long-tigravity** 是一个专为 **Google Antigravity（macOS & Windows）** 打造的开源桌面宠物与模型额度监控插件：一个会穿西装帮你敲代码、能被提溜晃动、会在桌面上捧腹大笑和跳「奶蛙摇」的透明 3D 桌面小宠，配合极简四圆环实时监测额度与消耗趋势。
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-38bdf8?style=flat-square)](#快速安装)
+[![CI](https://github.com/YuLing-YL/Long-tigravity/actions/workflows/ci.yml/badge.svg)](https://github.com/YuLing-YL/Long-tigravity/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/YuLing-YL/Long-tigravity?style=flat-square&color=2563eb)](https://github.com/YuLing-YL/Long-tigravity/releases)
+[![Stars](https://img.shields.io/github/stars/YuLing-YL/Long-tigravity?style=flat-square&color=fb923c)](https://github.com/YuLing-YL/Long-tigravity/stargazers)
+[![License](https://img.shields.io/badge/License-MIT-d97706?style=flat-square)](LICENSE)
+
+**简体中文** · [English](README.en.md)
+
+<br />
+
+<img src="docs/assets/hero-demo.gif" width="460" alt="Long-tigravity 桌面小宠与四圆环额度演示" />
+
+<br />
+
+[🚀 快速安装](#-快速安装) · [🎭 动作图鉴](#-动作图鉴与互动彩蛋) · [📊 额度监控](#-四圆环额度监控) · [🔒 隐私安全](#-隐私与安全) · [📚 文档](#-文档导航)
+
+</div>
 
 ---
 
-## 一句话安装（复制发给 Antigravity 自动安装）
+## ✨ 核心亮点
 
-不需要自己敲命令，直接把下面这句话发给你的 **Google Antigravity** 对话框即可根据当前系统（macOS 或 Windows）自动克隆、构建并完成安装：
+| <div align="center">🐾 原生全透明桌宠</div> | <div align="center">⌨️ 跟着你一起打工</div> | <div align="center">📊 四圆环额度监控</div> |
+| :--- | :--- | :--- |
+| 零按钮视野、无 Dock / 任务栏占位，仅在 Antigravity 处于前台时自动悬浮（支持右键切换常驻置顶）。 | 感知任务运行状态，自动穿西装坐到电脑前敲键盘；多任务并发时打字更快，结束后脱回休闲装。 | `20px` 极简四圆环实时监测，`≤15%` 泛红闪烁提醒，配合 `/check-quota` 查看消耗折线与耗尽预测。 |
 
+---
+
+## 🚀 快速安装
+
+> [!TIP]
+> 不需要自己敲命令！复制下面这句话发给 **Google Antigravity** 对话框，它会自动识别 macOS / Windows 并完成安装：
+
+```text
+请帮我从 https://github.com/YuLing-YL/Long-tigravity 安装并启用 Long-tigravity 插件，按当前系统运行对应的安装脚本（macOS 用 install.sh，Windows 用 install.ps1），完成后提醒我重启 Antigravity。
 ```
-请帮我从 https://github.com/YuLing-YL/Long-tigravity 安装并启用 **Long-tigravity** Antigravity 插件：克隆仓库后，macOS 运行 `chmod +x install.sh && ./install.sh`、Windows 运行 `powershell -ExecutionPolicy Bypass -File .\install.ps1` 完成构建与挂载；如有 `agy` 则运行 `agy plugin validate --strict` 校验，完成后告诉我重启 Antigravity 即可用 `/quota-hud` 启动悬浮窗。
-```
 
+**三步快速上手：**
+**① 发送上方提示词完成安装** → **② 重启一次 Antigravity** → **③ 发送 `/quota-hud` 唤醒桌宠**（或发送 `/check-quota` 打开侧边栏趋势面板）
 
-如果已经在本地克隆本仓库，也可以直接执行：
+<details>
+<summary>🛠️ 手动命令行安装（macOS / Windows）</summary>
 
-**macOS:**
+如果已经在本地克隆本仓库，可以直接在仓库根目录执行：
+
+**macOS：**
 ```bash
 chmod +x install.sh && ./install.sh
 ```
 
-**Windows (PowerShell):**
+**Windows (PowerShell)：**
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-安装完成后重启一次 Antigravity，再在对话框中发送 `/quota-hud` 即可唤醒桌面小宠。
+安装完成后重启一次 Antigravity，发送 `/quota-hud` 即可启动悬浮窗。详细环境依赖、严格校验（`agy plugin validate --strict`）与常见问题请查看 [安装指南](docs/installation.md)。
+
+</details>
 
 ---
 
-## 核心特性
+## 🎭 动作图鉴与互动彩蛋
 
-- **双平台原生全透明桌面小宠（零按钮视野）**：macOS 采用原生 Swift `NSPanel + WKWebView`（无 Dock 图标），Windows 采用原生 .NET 8 WPF `WebView2CompositionControl`（DirectComposition 透明合成、无任务栏图标），仅在 Antigravity 处于前台时自动悬浮，切走自动隐藏。
-- **动态工作状态与并发加速**：通过非阻塞 `PreInvocation` / `Stop` Hook 同步会话状态与服务端地址并结合本地 `ConversationService` 查询——Antigravity 运行任务时自动穿西装坐到电脑前敲键盘（多任务并发 ≥2 个时打字更快），任务结束后脱回休闲装。
-- **丰富的物理与交互动作**：
-  - **空闲单击**：50% 随机锁定「捧腹大笑（5 帧 3D 连贯动作）」或「奶蛙摇独舞（6 帧搓手摇摆）」，播完前连点不互切，4.5 秒内连续点 ≥4 次触发「红温生气（红头 + 冒白烟 + `💢`）」。
-  - **长久待机彩蛋**：连续 25~30 秒无操作时随机瞬间切换「盘腿打坐 / 抱臂 / 马步出掌」。
-  - **物理拎起甩动**：在悬浮窗任意位置按住左键拖拽，小宠会变成被提溜悬空的动作并随鼠标速度产生阻尼钟摆晃动，松手 Q 弹落地。
-  - **工作中戳它**：打字速度翻倍 + 水平不耐烦微抖，连点触发「打工红温」。
-- **极简 20px 四圆环 & 智能刷新**：
-  - 固定展示 `[G 5h · 亮天蓝]`、`[G 周 · 钴蓝]`、`[C 5h · 亮橘橙]`、`[C 周 · 深琥珀橙]`，低于 `15%` 自动泛红闪烁并支持系统通知提醒。
-  - **任务运行中每 30 秒刷新、任务结束立即刷新一次、空闲每 5 分钟刷新**；鼠标划过圆环即可查看具体百分比，且重置倒计时每 30 秒在本地自动走字。
-- **右键原生菜单（Control + 左键通用）**：
-  - 手动刷新额度
-  - 悬浮窗大小：`小 (80%)` / `中 (100%)` / `大 (125%)`
-  - 始终置顶（跨应用常驻）
-  - 暂停动画（省电模式）
-  - 低额度系统提醒开关（`≤15%`）
-  - 试看工作动画 / 关闭悬浮窗
-- **侧边栏面板 & 消耗趋势预测**：通过 `/check-quota` 打开侧边栏或对话内联卡片，自动记录采样历史并绘制 SVG 消耗折线与「预计多久耗尽」估算。
-- **重启自动恢复**：若关闭 Antigravity 时悬浮窗处于打开状态，下次启动 MCP 服务时自动恢复悬浮窗。
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="src/hud/pet/idle_laugh_3.png" width="110" alt="捧腹大笑" /><br /><b>捧腹大笑</b></td>
+    <td align="center" width="25%"><img src="src/hud/pet/idle_dance_3.png" width="110" alt="奶蛙摇独舞" /><br /><b>奶蛙摇独舞</b></td>
+    <td align="center" width="25%"><img src="src/hud/pet/work_type_1.png" width="110" alt="穿西装打工" /><br /><b>穿西装打工</b></td>
+    <td align="center" width="25%"><img src="src/hud/pet/work_redhead.png" width="110" alt="打工红温" /><br /><b>打工红温 💢</b></td>
+  </tr>
+  <tr>
+    <td align="center" width="25%"><img src="src/hud/pet/idle_drag.png" width="110" alt="拎起晃动" /><br /><b>拎起晃动</b></td>
+    <td align="center" width="25%"><img src="src/hud/pet/idle_zen.png" width="110" alt="盘腿打坐" /><br /><b>盘腿打坐</b></td>
+    <td align="center" width="25%"><img src="src/hud/pet/idle_arms.png" width="110" alt="抱臂待机" /><br /><b>抱臂待机</b></td>
+    <td align="center" width="25%"><img src="src/hud/pet/idle_kungfu.png" width="110" alt="马步出掌" /><br /><b>马步出掌</b></td>
+  </tr>
+</table>
+
+| 操作 | 小宠反应 |
+| :--- | :--- |
+| **空闲单击** | 50% 随机锁定「捧腹大笑（5 帧）」或「奶蛙摇独舞（6 帧）」，播完前连点不会被打断 |
+| **4.5 秒内连点 ≥ 4 次** | 触发「红温生气」：红头 + 冒白烟 + `💢` |
+| **左键按住拖拽** | 切换提溜悬空动作，随鼠标速度产生 60fps 阻尼钟摆晃动，松手 Q 弹落地 |
+| **25~30 秒无操作** | 随机瞬间切换待机彩蛋：「盘腿打坐 / 抱臂 / 马步出掌」 |
+| **工作中戳它** | 打字速度翻倍 + 水平不耐烦微抖，继续连点触发「打工红温」 |
+| **右键 / `Control + 左键`** | 打开原生控制菜单：手动刷新额度、缩放尺寸（`小 80%` / `中 100%` / `大 125%`）、始终置顶、暂停动画（省电）、低额度提醒开关（`≤15%`）、试看工作动画、关闭悬浮窗 |
 
 ---
 
-## 目录结构
+## 📊 四圆环额度监控
+
+![G 5h](https://img.shields.io/badge/G%205h-亮天蓝-38bdf8?style=flat-square)
+![G 周](https://img.shields.io/badge/G%20周-钴蓝-2563eb?style=flat-square)
+![C 5h](https://img.shields.io/badge/C%205h-亮橘橙-fb923c?style=flat-square)
+![C 周](https://img.shields.io/badge/C%20周-深琥珀橙-d97706?style=flat-square)
+
+- **智能自适应刷新**：任务运行中每 **30 秒**刷新、任务结束**立即**刷新一次、空闲每 **5 分钟**刷新。
+- **零遮挡悬停详情**：鼠标划过圆环即可查看精确百分比，重置倒计时每 30 秒在本地自动走字。
+- **低额度预警**：任意圆环低于 `15%` 自动泛红闪烁，并支持发送原生系统通知提醒。
+- **侧边栏 & 内联趋势面板**：通过 `/check-quota` 打开侧边栏或对话内联卡片，自动记录本地采样历史并绘制 SVG 消耗折线与「预计多久耗尽」估算。
+- **重启自动恢复**：关闭 Antigravity 时若悬浮窗处于打开状态，下次启动 MCP 服务时自动恢复。
+
+---
+
+## 🔒 隐私与安全
+
+> [!NOTE]
+> **100% 本地运行**：基于官方 Google Antigravity Plugin / MCP App / Lifecycle Hooks 规范构建，所有数据均直接取自本地官方 `agy usage --json` 与 `ConversationService`。无任何第三方服务器上传、无遥测采集、无任何鉴权绕过行为。
+
+---
+
+<details>
+<summary>⚙️ 技术实现细节（双平台原生架构与 Hook 机制）</summary>
+
+- **macOS 原生悬浮窗**：使用 Swift `NSPanel + WKWebView` 构建，无 Dock 图标占位，全透明无边框，仅在 Antigravity 前台激活时显示。
+- **Windows 原生悬浮窗**：使用 .NET 8 WPF `WebView2CompositionControl` 结合 DirectComposition 实现逐像素透明合成，无任务栏图标。
+- **非阻塞任务感知**：通过 `PreInvocation` / `Stop` Hook 同步会话状态与服务端地址，并结合本地 `ConversationService` 查询实现多任务并发加速（`≥ 2` 个任务同时运行时打字更快）。
+
+</details>
+
+<details>
+<summary>📁 项目目录结构</summary>
 
 ```text
 .
@@ -65,6 +137,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 ├── install.ps1                  # Windows 一键构建 / 下载预编译 HUD 与挂载脚本
 ├── .github/workflows/           # macOS + Windows CI 与 Release 自动化发布
 ├── docs/
+│   ├── assets/hero-demo.gif     # README 首屏演示动图
 │   ├── architecture.md          # 架构、刷新调度与安全 Hook 机制
 │   ├── customization.md         # 修改动作、配色、WebP 打包与二创指南
 │   └── installation.md          # 双平台详细安装、升级与常见问题排查
@@ -80,9 +153,31 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 └── long-tigravity/              # 标准 Antigravity 插件分发目录（plugin.json/hooks/skills）
 ```
 
+</details>
+
 ---
 
-## 致谢与许可
+## 📚 文档导航
 
-- 基于官方 Google Antigravity Plugin / MCP App / Lifecycle Hooks 规范构建，使用本地官方 `agy usage --json` 与 `ConversationService`，无任何第三方服务器上传或绕过行为。
-- 开源协议：[MIT License](LICENSE)。
+- [English README](README.en.md)
+- [安装与常见问题排查](docs/installation.md)
+- [自定义动作、配色与换肤二创](docs/customization.md)
+- [架构设计与安全 Hook 机制](docs/architecture.md)
+
+---
+
+## ⭐ Star History
+
+<a href="https://www.star-history.com/#YuLing-YL/Long-tigravity&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=YuLing-YL/Long-tigravity&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=YuLing-YL/Long-tigravity&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=YuLing-YL/Long-tigravity&type=Date" />
+ </picture>
+</a>
+
+---
+
+## 📜 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。

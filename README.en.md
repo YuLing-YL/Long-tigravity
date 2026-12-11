@@ -1,20 +1,55 @@
+<div align="center">
+
+<img src="long-tigravity/assets/logo.svg" width="84" height="84" alt="Long-tigravity Logo" />
+
 # Long-tigravity
 
-[中文文档](README.md) · [Installation Guide](docs/installation.md) · [Customization Guide](docs/customization.md) · [Architecture](docs/architecture.md)
+**An animated desktop pet & real-time quota monitor plugin for Google Antigravity 🐉**
 
-**Long-tigravity** is an open-source **Google Antigravity (macOS & Windows)** plugin featuring a transparent animated 3D desktop pet and four minimal quota rings—without ever leaving clutter or permanent buttons on your screen.
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-38bdf8?style=flat-square)](#quick-install)
+[![CI](https://github.com/YuLing-YL/Long-tigravity/actions/workflows/ci.yml/badge.svg)](https://github.com/YuLing-YL/Long-tigravity/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/YuLing-YL/Long-tigravity?style=flat-square&color=2563eb)](https://github.com/YuLing-YL/Long-tigravity/releases)
+[![Stars](https://img.shields.io/github/stars/YuLing-YL/Long-tigravity?style=flat-square&color=fb923c)](https://github.com/YuLing-YL/Long-tigravity/stargazers)
+[![License](https://img.shields.io/badge/License-MIT-d97706?style=flat-square)](LICENSE)
+
+[简体中文](README.md) · **English**
+
+<br />
+
+<img src="docs/assets/hero-demo.gif" width="460" alt="Long-tigravity Desktop Pet and Quota Rings Demo" />
+
+<br />
+
+[🚀 Quick Install](#-quick-install) · [🎭 Animations & Tricks](#-animations--interactive-tricks) · [📊 Quota Monitor](#-four-ring-quota-monitor) · [🔒 Privacy](#-privacy--security) · [📚 Docs](#-documentation)
+
+</div>
 
 ---
 
-## One-Sentence Install (Send to Antigravity)
+## ✨ Highlights
 
-Copy and send this single sentence to your **Google Antigravity** chat and Antigravity will detect your OS and install everything automatically:
+| <div align="center">🐾 Borderless Native Pet</div> | <div align="center">⌨️ Codes Right Alongside You</div> | <div align="center">📊 4-Ring Quota Monitor</div> |
+| :--- | :--- | :--- |
+| Zero permanent buttons, zero Dock/taskbar clutter—automatically floats only when Antigravity is in the foreground (or pin always on top). | Senses active runs to put on a suit and type at a desk (faster with concurrent tasks), then changes back to casual wear when done. | Minimal `20px` quota rings with `≤15%` red alerts, plus `/check-quota` sidebar sparklines and depletion estimates. |
+
+---
+
+## 🚀 Quick Install
+
+> [!TIP]
+> No need to type terminal commands! Paste this single prompt into your **Google Antigravity** chat and it will detect macOS or Windows and set everything up:
 
 ```text
-Please install and enable the Long-tigravity Antigravity plugin from https://github.com/YuLing-YL/Long-tigravity: clone the repo, run `chmod +x install.sh && ./install.sh` on macOS or `powershell -ExecutionPolicy Bypass -File .\install.ps1` on Windows to build and mount it, verify with `agy plugin validate --strict` if `agy` is available, and remind me to restart Antigravity so I can run `/quota-hud`.
+Please install and enable the Long-tigravity plugin from https://github.com/YuLing-YL/Long-tigravity by running the install script for my OS (install.sh on macOS or install.ps1 on Windows), and remind me to restart Antigravity once done.
 ```
 
-Or run manually after cloning:
+**3-Step Quick Start:**
+**① Send the prompt above to install** → **② Restart Antigravity once** → **③ Send `/quota-hud` to wake up the pet** (or `/check-quota` for the sidebar trend panel)
+
+<details>
+<summary>🛠️ Manual CLI Install (macOS / Windows)</summary>
+
+If you have already cloned this repository, run the setup script from the repo root:
 
 **macOS:**
 ```bash
@@ -26,39 +61,123 @@ chmod +x install.sh && ./install.sh
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-After installation, restart Antigravity once and type `/quota-hud` to wake up your desktop pet.
+After installation, restart Antigravity once and type `/quota-hud` to launch the floating HUD. See the [Installation Guide](docs/installation.md) for prerequisites, strict validation (`agy plugin validate --strict`), and troubleshooting.
+
+</details>
 
 ---
 
-## Highlights
+## 🎭 Animations & Interactive Tricks
 
-- **Cross-Platform Borderless Floating Pet HUD**: Powered by native Swift `NSPanel + WKWebView` on macOS and native .NET 8 WPF `WebView2CompositionControl` on Windows (per-pixel transparent DirectComposition, no Dock/taskbar clutter). Automatically appears only when Antigravity is the active foreground window unless pinned.
-- **Live Task State & Multi-Task Speedup**: Combines non-blocking `PreInvocation` / `Stop` hooks with local `ConversationService` polling so the pet puts on a suit and types at a desk whenever Antigravity runs tasks (typing faster when `>= 2` tasks run concurrently), then changes back to casual wear when finished.
-- **Playful Physics & Interactions**:
-  - **Idle click**: Randomly locks either a 5-frame **belly laugh** or a 6-frame **dancing groove** (~2.6s). Extra clicks before it finishes will not cut it off; clicking `>= 4` times within 4.5s triggers **angry red-head mode** with rising steam and `💢`.
-  - **Idle surprises**: Every 25–30s without interaction, randomly snaps into **cross-legged meditation**, **crossed arms**, or **kung-fu stance**.
-  - **Drag & swing physics**: Grab anywhere to pick the pet up (casual or suited dangling pose!) with a 60fps damped pendulum swing and a bouncy landing when released.
-  - **Working click**: Poke while typing for annoyed frantic typing (escalating to fiery redhead if poked repeatedly).
-- **Minimal 20px Quota Rings & Smart Refresh**:
-  - Fixed color-grouped rings for `[Gemini 5h]`, `[Gemini Weekly]`, `[3P/Claude 5h]`, and `[3P/Claude Weekly]`. Hover any ring to inspect the exact percentage and live-ticking reset countdown.
-  - Refreshes every **30s** while tasks run, **immediately** when a task ends, and every **5m** when idle. Optional native macOS/Windows system notifications when any bucket drops `<= 15%`.
-- **Native Right-Click Menu** (`Right-Click` or `Control + Left-Click`):
-  - Refresh quota now
-  - HUD size (`Small 80%` / `Medium 100%` / `Large 125%`)
-  - Always on top
-  - Pause animations (power-saving)
-  - Low-quota notifications (`<= 15%`)
-  - Preview work mode / Close HUD
-- **MCP App Side Panel with Usage Trends**: `/check-quota` opens the native sidebar card view with inline SVG sparklines and estimated depletion time calculated from local samples.
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="src/hud/pet/idle_laugh_3.png" width="110" alt="Belly Laugh" /><br /><b>Belly Laugh</b></td>
+    <td align="center" width="25%"><img src="src/hud/pet/idle_dance_3.png" width="110" alt="Frog Dance" /><br /><b>Frog Dance</b></td>
+    <td align="center" width="25%"><img src="src/hud/pet/work_type_1.png" width="110" alt="Suited Coding" /><br /><b>Suited Coding</b></td>
+    <td align="center" width="25%"><img src="src/hud/pet/work_redhead.png" width="110" alt="Overheated" /><br /><b>Overheated 💢</b></td>
+  </tr>
+  <tr>
+    <td align="center" width="25%"><img src="src/hud/pet/idle_drag.png" width="110" alt="Drag & Swing" /><br /><b>Drag & Swing</b></td>
+    <td align="center" width="25%"><img src="src/hud/pet/idle_zen.png" width="110" alt="Zen Meditation" /><br /><b>Zen Meditation</b></td>
+    <td align="center" width="25%"><img src="src/hud/pet/idle_arms.png" width="110" alt="Crossed Arms" /><br /><b>Crossed Arms</b></td>
+    <td align="center" width="25%"><img src="src/hud/pet/idle_kungfu.png" width="110" alt="Kung-Fu Stance" /><br /><b>Kung-Fu Stance</b></td>
+  </tr>
+</table>
+
+| Action | Pet Reaction |
+| :--- | :--- |
+| **Idle click** | 50/50 random lock on **Belly Laugh** (5 frames) or **Frog Dance** (6 frames)—extra clicks will not interrupt it mid-animation |
+| **Click ≥ 4× within 4.5s** | Triggers **Angry Redhead** mode with rising steam and `💢` |
+| **Left-click & drag** | Switches to dangling pose with 60fps damped pendulum physics and a bouncy landing on release |
+| **25–30s idle** | Randomly snaps into an idle surprise: **Zen Meditation**, **Crossed Arms**, or **Kung-Fu Stance** |
+| **Poke while working** | Doubles typing speed with annoyed horizontal jitter; repeated pokes trigger **Working Redhead** |
+| **Right-Click / `Control + Left-Click`** | Native control menu: Refresh quota now, HUD size (`Small 80%` / `Medium 100%` / `Large 125%`), Always on top, Pause animations (power-saving), Low-quota alerts (`≤15%`), Preview work mode, Close HUD |
+
+---
+
+## 📊 Four-Ring Quota Monitor
+
+![G 5h](https://img.shields.io/badge/Gemini%205h-Sky%20Blue-38bdf8?style=flat-square)
+![G Weekly](https://img.shields.io/badge/Gemini%20Weekly-Cobalt%20Blue-2563eb?style=flat-square)
+![C 5h](https://img.shields.io/badge/3P%2FClaude%205h-Bright%20Orange-fb923c?style=flat-square)
+![C Weekly](https://img.shields.io/badge/3P%2FClaude%20Weekly-Deep%20Amber-d97706?style=flat-square)
+
+- **Smart Adaptive Refresh**: Refreshes every **30s** while tasks run, **immediately** when a task finishes, and every **5m** when idle.
+- **Hover Details Without Clutter**: Hover any `20px` ring to inspect the exact percentage and a live-ticking local reset countdown.
+- **Low-Quota Alerts**: Any bucket dropping to `≤ 15%` pulses red and can trigger a native macOS/Windows notification.
+- **Sidebar & Inline Trend Panel**: `/check-quota` opens the native MCP App card view with inline SVG sparklines and estimated depletion time from local samples.
 - **Auto-Restore Across Restarts**: Remembers whether the floating HUD was open and restores it automatically next time Antigravity starts.
 
 ---
 
-## Documentation
+## 🔒 Privacy & Security
 
-- [中文说明 (README.md)](README.md)
+> [!NOTE]
+> **100% Local Execution**: Built strictly on official Google Antigravity Plugin, MCP App, and Lifecycle Hooks specifications. All quota and session data comes directly from local `agy usage --json` and `ConversationService`—zero third-party uploads, zero telemetry, and zero authentication bypasses.
+
+---
+
+<details>
+<summary>⚙️ Technical Architecture (Native HUD & Hook Details)</summary>
+
+- **macOS Native HUD**: Powered by Swift `NSPanel + WKWebView` with per-pixel transparency, zero Dock icon clutter, and automatic foreground tracking.
+- **Windows Native HUD**: Powered by .NET 8 WPF `WebView2CompositionControl` with DirectComposition per-pixel transparency and no taskbar entry.
+- **Non-Blocking Activity Tracking**: Combines `PreInvocation` / `Stop` hooks with local `ConversationService` polling to speed up typing when `>= 2` tasks run concurrently.
+
+</details>
+
+<details>
+<summary>📁 Project Structure</summary>
+
+```text
+.
+├── README.md                    # Chinese README
+├── README.en.md                 # English README
+├── install.sh                   # macOS build, test & symlink installer
+├── install.ps1                  # Windows build / prebuilt HUD downloader & installer
+├── .github/workflows/           # macOS + Windows CI & Release automation
+├── docs/
+│   ├── assets/hero-demo.gif     # Hero animated demo GIF
+│   ├── architecture.md          # Architecture, refresh scheduler & safe hooks
+│   ├── customization.md         # Custom sprites, colors & WebP pipeline guide
+│   └── installation.md          # Detailed install, upgrade & troubleshooting
+├── src/
+│   ├── server.mjs               # Cross-platform MCP server, state & HUD lifecycle
+│   ├── activity-hook.mjs        # Non-blocking PreInvocation / Stop hook handler
+│   ├── quota-provider.mjs       # agy usage --json parser, cache & cooldown guard
+│   ├── history-store.mjs        # Local sampling history & depletion ETA estimator
+│   ├── ui/                      # Sidebar & inline MCP App views (with sparklines)
+│   └── hud/                     # macOS Swift + Windows WPF/WebView2 HUD, frontend & sprites
+├── scripts/                     # esbuild / swiftc / dotnet / WebP & matting scripts
+├── test/                        # Unit & MCP smoke tests
+└── long-tigravity/              # Antigravity plugin bundle (plugin.json/hooks/skills)
+```
+
+</details>
+
+---
+
+## 📚 Documentation
+
+- [中文文档 (README.md)](README.md)
 - [Installation & Troubleshooting](docs/installation.md)
 - [Customization & Sprite Pipeline](docs/customization.md)
 - [Architecture Overview](docs/architecture.md)
+
+---
+
+## ⭐ Star History
+
+<a href="https://www.star-history.com/#YuLing-YL/Long-tigravity&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=YuLing-YL/Long-tigravity&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=YuLing-YL/Long-tigravity&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=YuLing-YL/Long-tigravity&type=Date" />
+ </picture>
+</a>
+
+---
+
+## 📜 License
 
 Licensed under the [MIT License](LICENSE).
