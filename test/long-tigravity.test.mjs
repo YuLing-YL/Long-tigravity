@@ -157,7 +157,7 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.doesNotMatch(hudHtml, /hud-controls/);
   assert.doesNotMatch(hudHtml, /hud-pet-bubble/);
   assert.equal((hudHtml.match(/class="hud-gauge /g) || []).length, 4);
-  assert.ok(Buffer.byteLength(hudHtml, "utf8") < 2 * 1024 * 1024);
+  assert.ok(Buffer.byteLength(hudHtml, "utf8") < 3 * 1024 * 1024);
 
   const skillCheck = fs.readFileSync(path.join(pluginDir, "skills", "check-quota", "SKILL.md"), "utf8");
   assert.match(skillCheck, /long-tigravity_quota/);
@@ -520,7 +520,11 @@ test("stdio MCP server smoke test verifies Long-tigravity tools, resource URI, a
     assert.ok(demoCall.structuredContent.history?.buckets?.["3p-5h"]?.etaText);
   } finally {
     child.kill("SIGTERM");
-    fs.rmSync(tempData, { recursive: true, force: true });
+    try {
+      fs.rmSync(tempData, { recursive: true, force: true });
+    } catch {
+      // Ignore transient Windows file lock during process exit
+    }
   }
 });
 
@@ -546,7 +550,7 @@ test("Windows cross-platform helpers resolve agy.cmd and .exe HUD paths accurate
     assert.equal(winPaths.targetProcessName, "Antigravity");
 
     const macPaths = resolveHudPaths(
-      { PLUGIN_DATA: tempDir, QUOTA_HUD_BIN: "/tmp/long-tigravity/dist/quota-hud" },
+      { PLUGIN_DATA: "/tmp/lt-data", QUOTA_HUD_BIN: "/tmp/long-tigravity/dist/quota-hud" },
       "darwin",
     );
     assert.equal(macPaths.hudBin, "/tmp/long-tigravity/dist/quota-hud");

@@ -24,7 +24,7 @@ function getBaseDir() {
 }
 
 function getPluginDataDir(env = process.env, platform = process.platform) {
-  const pathApi = platform === "win32" ? path.win32 : path;
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
   if (env.PLUGIN_DATA) {
     return pathApi.resolve(env.PLUGIN_DATA);
   }
@@ -34,7 +34,7 @@ function getPluginDataDir(env = process.env, platform = process.platform) {
 
 function resolveHudBinPath(rawEnvBin, baseDir, platform = process.platform) {
   const isWin = platform === "win32";
-  const pathApi = isWin ? path.win32 : path;
+  const pathApi = isWin ? path.win32 : path.posix;
   if (!rawEnvBin) {
     return pathApi.resolve(baseDir, isWin ? "quota-hud.exe" : "quota-hud");
   }
@@ -51,7 +51,7 @@ function resolveHudBinPath(rawEnvBin, baseDir, platform = process.platform) {
 
 export function resolveHudPaths(env = process.env, platform = process.platform) {
   const isWin = platform === "win32";
-  const pathApi = isWin ? path.win32 : path;
+  const pathApi = isWin ? path.win32 : path.posix;
   const baseDir = getBaseDir();
   const pluginDataDir = getPluginDataDir(env, platform);
   const pidFile = env.QUOTA_HUD_PID_FILE
