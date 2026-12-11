@@ -237,25 +237,31 @@ async function main() {
         const csprojPath = path.join(rootDir, "src", "hud", "win", "QuotaHudWin.csproj");
         const tmpPublishDir = await fs.mkdtemp(path.join(os.tmpdir(), "lt-win-hud-"));
         try {
-          await execFileAsync(
-            "dotnet",
-            [
-              "publish",
-              csprojPath,
-              "-c",
-              "Release",
-              "-r",
-              rid,
-              "--self-contained",
-              selfContained,
-              "-p:PublishSingleFile=true",
-              "-p:IncludeNativeLibrariesForSelfExtract=true",
-              "-p:EnableCompressionInSingleFile=true",
-              "-o",
-              tmpPublishDir,
-            ],
-            { maxBuffer: 8 * 1024 * 1024, windowsHide: true },
-          );
+          try {
+            await execFileAsync(
+              "dotnet",
+              [
+                "publish",
+                csprojPath,
+                "-c",
+                "Release",
+                "-r",
+                rid,
+                "--self-contained",
+                selfContained,
+                "-p:PublishSingleFile=true",
+                "-p:IncludeNativeLibrariesForSelfExtract=true",
+                `-p:EnableCompressionInSingleFile=${selfContained}`,
+                "-o",
+                tmpPublishDir,
+              ],
+              { maxBuffer: 8 * 1024 * 1024, windowsHide: true },
+            );
+          } catch (err) {
+            if (err?.stdout) console.error(String(err.stdout));
+            if (err?.stderr) console.error(String(err.stderr));
+            throw err;
+          }
           await fs.copyFile(path.join(tmpPublishDir, "quota-hud.exe"), hudExeOut);
           builtHudPath = hudExeOut;
         } finally {
