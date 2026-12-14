@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="long-tigravity/assets/logo.svg" width="84" height="84" alt="Long-tigravity Logo" />
+<img src="long-tigravity/assets/logo.png" width="84" height="84" alt="Long-tigravity Logo" />
 
 # Long-tigravity
 

@@ -108,6 +108,11 @@ body {
   animation: pet-idle-sway 4.2s ease-in-out infinite;
 }
 
+/* 虚弱待机：喘气起伏 + 轻微上下晃动 */
+.hud-pet-rig.is-weak-idle {
+  animation: pet-weak-idle-pant 2.8s ease-in-out infinite;
+}
+
 /* 穿脱西装过渡时轻微弹性缩放 */
 .hud-pet-rig.is-transitioning {
   animation: pet-suit-ease 0.45s cubic-bezier(0.22, 1.2, 0.36, 1);
@@ -116,6 +121,16 @@ body {
 /* 工作坐姿打字：桌面与身体保持完全稳重，不做上下抖动 */
 .hud-pet-rig.is-working {
   animation: none;
+}
+
+/* 虚弱工作：极疲惫的缓慢沉肩喘息 */
+.hud-pet-rig.is-weak-working {
+  animation: pet-weak-work-breathe 3.6s ease-in-out infinite;
+}
+
+/* 虚弱状态轻戳：无力微颤 */
+.hud-pet-rig.is-weak-shiver {
+  animation: pet-weak-shiver 0.48s ease-out 1 !important;
 }
 
 /* 空闲单击：视频实帧 3D 捧腹大笑序列，不额外加 CSS 晃动 */
@@ -172,6 +187,25 @@ body {
   25% { transform: rotate(0deg) scaleY(1.022) scaleX(0.992); }
   50% { transform: rotate(1.3deg) scaleY(1) scaleX(1); }
   75% { transform: rotate(0deg) scaleY(1.018) scaleX(0.994); }
+}
+
+@keyframes pet-weak-idle-pant {
+  0%, 100% { transform: translateY(0) rotate(-1.1deg) scaleX(1) scaleY(1); }
+  35% { transform: translateY(2.2px) rotate(-0.3deg) scaleX(1.02) scaleY(0.978); }
+  65% { transform: translateY(-0.8px) rotate(0.9deg) scaleX(0.992) scaleY(1.022); }
+}
+
+@keyframes pet-weak-work-breathe {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(1.2px) scaleY(0.986); }
+}
+
+@keyframes pet-weak-shiver {
+  0% { transform: translateY(0) rotate(0deg); }
+  25% { transform: translateY(1.5px) rotate(-1.8deg); }
+  55% { transform: translateY(0.8px) rotate(1.4deg); }
+  80% { transform: translateY(1px) rotate(-0.8deg); }
+  100% { transform: translateY(0) rotate(0deg); }
 }
 
 @keyframes pet-dance-groove {
@@ -277,6 +311,47 @@ body {
 @keyframes pet-anger-pulse {
   0% { transform: scale(0.9) rotate(-6deg); }
   100% { transform: scale(1.18) rotate(8deg); }
+}
+
+/* 虚弱喘气白雾粒子（无文字） */
+.hud-pet-mist {
+  position: absolute;
+  top: 22px;
+  left: 50%;
+  width: 56px;
+  height: 28px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  opacity: 0;
+  z-index: 15;
+  transition: opacity 0.25s ease;
+}
+
+.hud-pet-stage.is-weak-mist .hud-pet-mist {
+  opacity: 1;
+}
+
+.mist-puff {
+  position: absolute;
+  bottom: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.25) 68%, transparent 100%);
+  opacity: 0;
+}
+
+.hud-pet-stage.is-weak-mist .mist-puff {
+  animation: pet-weak-mist-drift 2.8s ease-out infinite;
+}
+
+.mist-puff--1 { left: 16px; animation-delay: 0s !important; }
+.mist-puff--2 { left: 28px; width: 11px; height: 11px; animation-delay: 1.4s !important; }
+
+@keyframes pet-weak-mist-drift {
+  0% { opacity: 0; transform: translate(0, 4px) scale(0.55); }
+  25% { opacity: 0.65; transform: translate(-2px, -3px) scale(0.95); }
+  100% { opacity: 0; transform: translate(-5px, -14px) scale(1.35); }
 }
 
 /* 变身 / 点击互动时的飘浮小特效 */

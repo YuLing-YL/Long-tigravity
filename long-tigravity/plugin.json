@@ -4,7 +4,7 @@
   "displayName": "Long-tigravity",
   "version": "1.0.0",
   "description": "Long-tigravity — Animated desktop pet floating over Antigravity with live model quota rings, right-click controls, usage trends, and smart alerts.",
-  "logo": "assets/logo.svg",
+  "logo": "assets/logo.png",
   "suggestedPrompts": [
     "打开 Long-tigravity 悬浮在 Antigravity 上的桌面小宠",
     "查看我当前的 Antigravity 剩余额度和消耗趋势",

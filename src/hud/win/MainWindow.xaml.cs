@@ -57,6 +57,7 @@ public partial class MainWindow : Window
     private bool _webViewReady;
     private bool _isPinned;
     private bool _isDemoWorking;
+    private bool _isDemoWeak;
     private bool _isPaused;
     private bool _notificationsEnabled = true;
     private double _hudScale = 1.0;
@@ -248,6 +249,7 @@ public partial class MainWindow : Window
                 PushHudPaused();
                 PushHudState(loading: _isFetching, cooldownSec: 0);
                 PushDemoWorkingState();
+                PushDemoWeakState();
                 PushPetState();
             };
 
@@ -490,6 +492,19 @@ public partial class MainWindow : Window
             PushDemoWorkingState();
         };
         menu.Items.Add(demoItem);
+
+        var demoWeakItem = new System.Windows.Controls.MenuItem
+        {
+            Header = "试看虚弱状态",
+            IsCheckable = true,
+            IsChecked = _isDemoWeak
+        };
+        demoWeakItem.Click += (_, _) =>
+        {
+            _isDemoWeak = !_isDemoWeak;
+            PushDemoWeakState();
+        };
+        menu.Items.Add(demoWeakItem);
 
         menu.Items.Add(new Separator());
 
@@ -809,6 +824,9 @@ public partial class MainWindow : Window
 
     private void PushDemoWorkingState() =>
         EvalJs($"window.__setDemoWorking && window.__setDemoWorking({(_isDemoWorking ? "true" : "false")});");
+
+    private void PushDemoWeakState() =>
+        EvalJs($"window.__setDemoWeak && window.__setDemoWeak({(_isDemoWeak ? "true" : "false")});");
 
     private void PushDragState(bool dragging) =>
         EvalJs($"window.__setPetDragging && window.__setPetDragging({(dragging ? "true" : "false")});");

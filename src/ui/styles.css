@@ -85,16 +85,13 @@ body {
 }
 
 .qm-logo {
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   border-radius: var(--qm-radius-md);
   background: var(--qm-info-bg);
-  color: var(--qm-info);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 700;
-  font-size: 16px;
+  object-fit: contain;
+  padding: 2px;
+  display: block;
 }
 
 .qm-title {

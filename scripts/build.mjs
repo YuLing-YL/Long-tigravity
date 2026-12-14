@@ -34,12 +34,16 @@ const PET_SPRITE_KEYS = [
   "idle_arms",
   "idle_redhead",
   "idle_drag",
+  "idle_weak_1",
+  "idle_weak_2",
   "suit_transition",
   "suit_stand",
   "suit_side",
   "suit_drag",
   "work_type_1",
   "work_type_2",
+  "work_weak_1",
+  "work_weak_2",
   "work_annoyed",
   "work_annoyed_2",
   "work_redhead",
@@ -160,6 +164,12 @@ async function main() {
     }),
   ]);
 
+  // 1.5 Load pet sprites & sync working Nailong logo into plugin assets
+  const assetsDir = path.join(rootDir, "long-tigravity", "assets");
+  await fs.mkdir(assetsDir, { recursive: true });
+  await fs.copyFile(path.join(petDir, "work_type_1.png"), path.join(assetsDir, "logo.png"));
+  const spritePayload = await loadPetSpritesDataUris();
+
   // 2. Bundle the MCP App browser UI into a single CSP-safe HTML file
   const uiBuild = await build({
     entryPoints: [path.join(rootDir, "src", "ui", "app.js")],
@@ -179,18 +189,19 @@ async function main() {
   ]);
 
   const safeCss = stylesCss.replace(/<\/style/gi, "<\\/style");
+  const logoDataUri = spritePayload.sprites.work_type_1 || "";
   const finalHtml = templateHtml
     .replace("/*__INLINE_CSS__*/", () => safeCss)
+    .replace("__INLINE_LOGO_DATA_URI__", () => logoDataUri)
     .replace("/*__INLINE_JS__*/", () => bundledJs);
 
   const htmlOut = path.join(distDir, "app.html");
   await fs.writeFile(htmlOut, finalHtml, "utf8");
 
   // 3. Build self-contained transparent floating HUD HTML with embedded WebP/PNG sprites
-  const [hudTemplate, hudCss, spritePayload] = await Promise.all([
+  const [hudTemplate, hudCss] = await Promise.all([
     fs.readFile(path.join(rootDir, "src", "hud", "hud.html"), "utf8"),
     fs.readFile(path.join(rootDir, "src", "hud", "hud.css"), "utf8"),
-    loadPetSpritesDataUris(),
   ]);
   const safeHudCss = hudCss.replace(/<\/style/gi, "<\\/style");
   const safeSpritesJson = JSON.stringify(spritePayload.sprites).replace(/<\/script/gi, "<\\/script");

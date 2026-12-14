@@ -17,6 +17,10 @@
         <span class="steam-puff steam-puff--3"></span>
         <span class="anger-mark">💢</span>
       </div>
+      <div id="hud-pet-mist" class="hud-pet-mist" aria-hidden="true">
+        <span class="mist-puff mist-puff--1"></span>
+        <span class="mist-puff mist-puff--2"></span>
+      </div>
       <div id="hud-pet-fx" class="hud-pet-fx" aria-hidden="true"></div>
       <div id="hud-pet-rig" class="hud-pet-rig is-idle">
         <img id="hud-pet-a" class="hud-pet-layer is-active" alt="Desktop Pet" draggable="false" />
@@ -91,11 +95,17 @@
         hostPetState: "idle",
         activeRunCount: 0,
         demoWorking: false,
+        demoWeak: false,
+        isQuotaWeak: false,
         domHoveredSlot: null,
         hostHoveredSlot: null,
         snapshot: null,
         slots: SLOT_DEFAULTS.map((d) => ({ ...d, item: null })),
       };
+
+      function isEffectiveWeak() {
+        return Boolean(uiState.demoWeak || uiState.isQuotaWeak);
+      }
 
       function postToHost(payload) {
         try {
@@ -166,6 +176,8 @@
 
           if (PetAnimator.idleClickTimes.length >= 4 || PetAnimator.idleAction === "angry") {
             PetAnimator.triggerIdleAngry();
+          } else if (isEffectiveWeak()) {
+            PetAnimator.triggerWeakIdleClick();
           } else if (PetAnimator.idleAction === "laugh" || PetAnimator.idleAction === "dance") {
             // Lock ongoing action during multi-click so it doesn't switch or restart mid-clip
             return;
@@ -183,6 +195,8 @@
             .concat(now);
           if (PetAnimator.workClickTimes.length >= 3 || PetAnimator.workMood === "redhead") {
             PetAnimator.triggerWorkMood("redhead");
+          } else if (isEffectiveWeak()) {
+            PetAnimator.triggerWeakWorkClick();
           } else {
             PetAnimator.triggerWorkMood("annoyed");
           }
@@ -214,6 +228,9 @@
         transitionTimers: [],
         typingTimer: null,
         typingStep: 0,
+        weakBreathTimer: null,
+        weakBreathStep: 0,
+        weakShiverTimer: null,
 
         clearTimers() {
           clearTimeout(this.blinkTimer);
@@ -224,6 +241,8 @@
           clearTimeout(this.actionRevertTimer);
           clearTimeout(this.workMoodRevertTimer);
           clearTimeout(this.typingTimer);
+          clearTimeout(this.weakBreathTimer);
+          clearTimeout(this.weakShiverTimer);
           clearTimeout(this.landingTimer);
           if (this.pendulumRaf !== null) {
             cancelAnimationFrame(this.pendulumRaf);
@@ -232,6 +251,8 @@
           this.laughTimer = null;
           this.danceTimer = null;
           this.typingTimer = null;
+          this.weakBreathTimer = null;
+          this.weakShiverTimer = null;
           while (this.transitionTimers.length > 0) {
             clearTimeout(this.transitionTimers.pop());
           }
@@ -274,6 +295,7 @@
             "is-kungfu",
             "is-zen",
             "is-impatient",
+            "is-weak-shiver",
             "is-clicked",
             "is-dragging",
             "is-landing",
@@ -284,8 +306,10 @@
         setRigClass(cls) {
           petRig.classList.remove(
             "is-idle",
+            "is-weak-idle",
             "is-transitioning",
             "is-working",
+            "is-weak-working",
             "is-laughing",
             "is-dancing",
             "is-kungfu",
@@ -304,6 +328,7 @@
             uiState.hostPetState === "working";
           this.clearTimers();
           this.clearTemporaryRigClasses();
+          petStage.classList.remove("is-weak-mist");
           this.isDragging = true;
           this.idleAction = "none";
           this.workMood = "normal";
@@ -409,7 +434,9 @@
           clearTimeout(this.laughTimer);
           clearTimeout(this.danceTimer);
           clearTimeout(this.passiveTimer);
+          clearTimeout(this.weakBreathTimer);
           this.clearTemporaryRigClasses();
+          petStage.classList.remove("is-weak-mist");
           this.idleAction = "angry";
           this.setRigClass("is-idle");
           this.showSprite("idle_redhead", false);
@@ -420,13 +447,54 @@
             if (this.mode === "idle" && this.idleAction === "angry") {
               this.idleClickTimes = [];
               this.endIdleAction(true);
-              this.schedulePassivePose();
+              if (!isEffectiveWeak()) {
+                this.schedulePassivePose();
+              }
             }
           }, 3000);
         },
 
+        triggerWeakIdleClick() {
+          if (uiState.paused || this.mode !== "idle") return;
+          clearTimeout(this.weakShiverTimer);
+          petRig.classList.remove("is-weak-shiver");
+          void petRig.offsetWidth;
+          petRig.classList.add("is-weak-shiver");
+          triggerFx("😮‍💨");
+          this.showSprite("idle_weak_2", false);
+          this.weakShiverTimer = setTimeout(() => {
+            petRig.classList.remove("is-weak-shiver");
+            if (!uiState.paused && this.mode === "idle" && this.idleAction === "none" && isEffectiveWeak()) {
+              this.weakBreathStep = 0;
+              this.showSprite("idle_weak_1", true);
+            }
+          }, 480);
+        },
+
+        triggerWeakWorkClick() {
+          if (uiState.paused || this.mode !== "working") return;
+          triggerImpatientJerk();
+          triggerFx("💦");
+        },
+
+        scheduleWeakBreath() {
+          clearTimeout(this.weakBreathTimer);
+          if (uiState.paused || this.mode !== "idle" || this.idleAction !== "none" || !isEffectiveWeak()) {
+            return;
+          }
+          const holdMs = this.weakBreathStep === 0 ? 1500 : 1150;
+          this.weakBreathTimer = setTimeout(() => {
+            if (uiState.paused || this.mode !== "idle" || this.idleAction !== "none" || !isEffectiveWeak()) {
+              return;
+            }
+            this.weakBreathStep = this.weakBreathStep === 0 ? 1 : 0;
+            this.showSprite(this.weakBreathStep === 0 ? "idle_weak_1" : "idle_weak_2", true);
+            this.scheduleWeakBreath();
+          }, holdMs);
+        },
+
         triggerPassivePose(kind) {
-          if (uiState.paused) return;
+          if (uiState.paused || isEffectiveWeak()) return;
           clearTimeout(this.actionRevertTimer);
           clearTimeout(this.laughTimer);
           clearTimeout(this.danceTimer);
@@ -448,13 +516,24 @@
           clearTimeout(this.actionRevertTimer);
           clearTimeout(this.laughTimer);
           clearTimeout(this.danceTimer);
+          clearTimeout(this.weakBreathTimer);
           this.laughTimer = null;
           this.danceTimer = null;
+          this.weakBreathTimer = null;
           this.idleAction = "none";
           this.clearTemporaryRigClasses();
           if (this.mode === "idle") {
-            this.showSprite("idle_stand", crossfade);
-            this.setRigClass("is-idle");
+            if (isEffectiveWeak()) {
+              this.weakBreathStep = 0;
+              this.showSprite("idle_weak_1", crossfade);
+              this.setRigClass("is-weak-idle");
+              petStage.classList.add("is-weak-mist");
+              if (!uiState.paused) this.scheduleWeakBreath();
+            } else {
+              petStage.classList.remove("is-weak-mist");
+              this.showSprite("idle_stand", crossfade);
+              this.setRigClass("is-idle");
+            }
           }
         },
 
@@ -462,6 +541,7 @@
           clearTimeout(this.workMoodRevertTimer);
           this.workMood = mood;
           petStage.classList.toggle("is-steaming", mood === "redhead");
+          if (mood === "redhead") petStage.classList.remove("is-weak-mist");
           triggerImpatientJerk();
           if (mood === "redhead") {
             triggerFx("🔥");
@@ -480,7 +560,15 @@
             this.workMood = "normal";
             if (mood === "redhead") this.workClickTimes = [];
             petStage.classList.remove("is-steaming");
-            this.showSprite(this.typingStep === 0 ? "work_type_1" : "work_type_2", true);
+            if (isEffectiveWeak()) {
+              petStage.classList.add("is-weak-mist");
+              this.setRigClass("is-weak-working");
+              this.showSprite(this.typingStep === 0 ? "work_weak_1" : "work_weak_2", true);
+            } else {
+              petStage.classList.remove("is-weak-mist");
+              this.setRigClass("is-working");
+              this.showSprite(this.typingStep === 0 ? "work_type_1" : "work_type_2", true);
+            }
             clearTimeout(this.typingTimer);
             this.scheduleTypingTick();
           }, holdMs);
@@ -532,11 +620,22 @@
           this.lastUserClickAt = Date.now();
           this.clearTemporaryRigClasses();
           petStage.dataset.state = "idle";
-          this.showSprite("idle_stand", !uiState.paused);
-          this.setRigClass("is-idle");
-          if (!uiState.paused) {
-            this.scheduleBlink();
-            this.schedulePassivePose();
+          if (isEffectiveWeak()) {
+            this.weakBreathStep = 0;
+            this.showSprite("idle_weak_1", !uiState.paused);
+            this.setRigClass("is-weak-idle");
+            petStage.classList.add("is-weak-mist");
+            if (!uiState.paused) {
+              this.scheduleWeakBreath();
+            }
+          } else {
+            petStage.classList.remove("is-weak-mist");
+            this.showSprite("idle_stand", !uiState.paused);
+            this.setRigClass("is-idle");
+            if (!uiState.paused) {
+              this.scheduleBlink();
+              this.schedulePassivePose();
+            }
           }
         },
 
@@ -544,12 +643,19 @@
           if (this.mode !== "working" || uiState.paused) return;
           let fast;
           let pad;
+          const weakNormal = isEffectiveWeak() && this.workMood === "normal";
           if (this.workMood === "redhead") {
             fast = 95;
             pad = 10;
           } else if (this.workMood === "annoyed") {
             fast = 105;
             pad = 10;
+          } else if (weakNormal) {
+            // Exhausted slow typing (~520-720ms) with occasional tired pauses
+            const base = 520 + Math.floor(Math.random() * 200);
+            const extraPause = Math.random() < 0.22 ? 550 : 0;
+            fast = base + extraPause;
+            pad = 0;
           } else if (uiState.activeRunCount >= 2) {
             // Concurrent tasks accelerate typing cadence cleanly
             fast = 120;
@@ -567,6 +673,8 @@
               spriteKey = this.typingStep === 0 ? "work_redhead" : "work_redhead_2";
             } else if (this.workMood === "annoyed") {
               spriteKey = this.typingStep === 0 ? "work_annoyed" : "work_annoyed_2";
+            } else if (isEffectiveWeak()) {
+              spriteKey = this.typingStep === 0 ? "work_weak_1" : "work_weak_2";
             } else {
               spriteKey = this.typingStep === 0 ? "work_type_1" : "work_type_2";
             }
@@ -583,9 +691,27 @@
           this.clearTemporaryRigClasses();
           petStage.dataset.state = "working";
           this.typingStep = 0;
-          this.showSprite("work_type_1", true);
-          this.setRigClass("is-working");
+          if (isEffectiveWeak()) {
+            this.showSprite("work_weak_1", true);
+            this.setRigClass("is-weak-working");
+            petStage.classList.add("is-weak-mist");
+          } else {
+            petStage.classList.remove("is-weak-mist");
+            this.showSprite("work_type_1", true);
+            this.setRigClass("is-working");
+          }
           this.scheduleTypingTick();
+        },
+
+        syncWeakVisuals() {
+          if (this.isDragging || this.mode === "suiting_up" || this.mode === "unsuiting") {
+            return;
+          }
+          if (this.mode === "idle" && this.idleAction !== "angry") {
+            this.enterIdle();
+          } else if (this.mode === "working" && this.workMood !== "redhead") {
+            this.enterWorking();
+          }
         },
 
         transitionToWorking() {
@@ -605,7 +731,7 @@
             { at: 160, key: "suit_transition" },
             { at: 360, key: "suit_stand" },
             { at: 560, key: "suit_side" },
-            { at: 740, key: "work_type_1" },
+            { at: 740, key: isEffectiveWeak() ? "work_weak_1" : "work_type_1" },
           ];
           steps.forEach((st) => {
             this.transitionTimers.push(
@@ -787,8 +913,15 @@
       function renderSnapshot(snap) {
         uiState.snapshot = snap;
         uiState.slots = mapBucketsToFourGauges(snap?.quotas);
+        const prevWeak = isEffectiveWeak();
+        uiState.isQuotaWeak = [uiState.slots[0], uiState.slots[1]].some(
+          (s) => s?.item && typeof s.item.remainingPercent === "number" && s.item.remainingPercent < 15,
+        );
         renderGauges();
         renderTooltip();
+        if (prevWeak !== isEffectiveWeak()) {
+          PetAnimator.syncWeakVisuals();
+        }
       }
 
       function reportSize() {
@@ -879,16 +1012,20 @@
           PetAnimator.clearTimers();
           PetAnimator.clearTemporaryRigClasses();
           if (PetAnimator.mode === "working" || uiState.demoWorking || uiState.hostPetState === "working") {
-            PetAnimator.showSprite("work_type_1", false);
+            PetAnimator.showSprite(isEffectiveWeak() ? "work_weak_1" : "work_type_1", false);
           } else {
             PetAnimator.idleAction = "none";
-            PetAnimator.showSprite("idle_stand", false);
+            PetAnimator.showSprite(isEffectiveWeak() ? "idle_weak_1" : "idle_stand", false);
           }
         } else if (PetAnimator.mode === "working") {
           PetAnimator.scheduleTypingTick();
         } else if (PetAnimator.mode === "idle") {
-          PetAnimator.scheduleBlink();
-          PetAnimator.schedulePassivePose();
+          if (isEffectiveWeak()) {
+            PetAnimator.scheduleWeakBreath();
+          } else {
+            PetAnimator.scheduleBlink();
+            PetAnimator.schedulePassivePose();
+          }
         }
       };
 
@@ -902,6 +1039,11 @@
       window.__setDemoWorking = function (flag) {
         uiState.demoWorking = Boolean(flag);
         syncEffectivePetState();
+      };
+
+      window.__setDemoWeak = function (flag) {
+        uiState.demoWeak = Boolean(flag);
+        PetAnimator.syncWeakVisuals();
       };
 
       window.__setPetDragging = function (dragging) {
