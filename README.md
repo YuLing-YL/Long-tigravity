@@ -82,6 +82,12 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
     <td align="center" width="25%"><img src="src/hud/pet/idle_arms.png" width="110" alt="抱臂待机" /><br /><b>抱臂待机</b></td>
     <td align="center" width="25%"><img src="src/hud/pet/idle_kungfu.png" width="110" alt="马步出掌" /><br /><b>马步出掌</b></td>
   </tr>
+  <tr>
+    <td align="center" width="25%"><img src="src/hud/pet/idle_weak_1.png" width="110" alt="虚弱待机" /><br /><b>虚弱待机 😮‍💨</b></td>
+    <td align="center" width="25%"><img src="src/hud/pet/work_weak_1.png" width="110" alt="虚弱打工" /><br /><b>虚弱打工 💦</b></td>
+    <td align="center" width="25%"><img src="src/hud/pet/idle_weak_drag.png" width="110" alt="虚弱拎起" /><br /><b>虚弱拎起</b></td>
+    <td align="center" width="25%"><img src="src/hud/pet/suit_weak_drag.png" width="110" alt="西装虚弱拎起" /><br /><b>西装虚弱拎起</b></td>
+  </tr>
 </table>
 
 | 操作 | 小宠反应 |
@@ -91,7 +97,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 | **左键按住拖拽** | 切换提溜悬空动作，随鼠标速度产生 60fps 阻尼钟摆晃动，松手 Q 弹落地 |
 | **25~30 秒无操作** | 随机瞬间切换待机彩蛋：「盘腿打坐 / 抱臂 / 马步出掌」 |
 | **工作中戳它** | 打字速度翻倍 + 水平不耐烦微抖，继续连点触发「打工红温」 |
-| **Gemini 额度 < 15%** | 切换「虚弱状态」：脑袋发白、微喘摆动、吐白气；工作时疲惫慢速打字，可右键随时试看 |
+| **Gemini 额度 < 15%** | 切换「虚弱状态」：脑袋发白、微喘摆动、吐白气；工作时疲惫慢速打字，被拖拽移动时也会切换虚弱拎起造型（分穿西装/不穿西装），可右键随时试看 |
 | **右键 / `Control + 左键`** | 打开原生控制菜单：手动刷新额度、缩放尺寸（`小 80%` / `中 100%` / `大 125%`）、始终置顶、暂停动画（省电）、低额度提醒开关（`≤15%`）、试看工作动画、试看虚弱状态、关闭悬浮窗 |
 
 ---
@@ -105,7 +111,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 - **智能自适应刷新**：任务运行中每 **30 秒**刷新、任务结束**立即**刷新一次、空闲每 **5 分钟**刷新。
 - **零遮挡悬停详情**：鼠标划过圆环即可查看精确百分比，重置倒计时每 30 秒在本地自动走字。
-- **低额度预警 & 虚弱状态**：任意圆环低于 `15%` 自动泛红闪烁并支持发送原生系统通知提醒；当 Gemini（5h 或周额度）低于 `15%` 时小宠还会自动变成脑袋发白的虚弱状态（待机喘气微晃、工作慢速疲惫打字）。
+- **低额度预警 & 虚弱状态**：任意圆环低于 `15%` 自动泛红闪烁并支持发送原生系统通知提醒；当 Gemini（5h 或周额度）低于 `15%` 时小宠还会自动变成脑袋发白的虚弱状态（待机喘气微晃、工作慢速疲惫打字、拖拽时也会呈现虚弱拎起状态）。
 - **侧边栏 & 内联趋势面板**：通过 `/check-quota` 打开侧边栏或对话内联卡片，自动记录本地采样历史并绘制 SVG 消耗折线与「预计多久耗尽」估算。
 - **重启自动恢复**：关闭 Antigravity 时若悬浮窗处于打开状态，下次启动 MCP 服务时自动恢复。
 

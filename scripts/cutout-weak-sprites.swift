@@ -152,12 +152,17 @@ func alphaBounds(_ cgImage: CGImage) -> CGRect? {
   return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
 }
 
-func normalizeWithRect(_ cgImage: CGImage, cropRect: CGRect, targetSize: Int = 256, flipHorizontal: Bool = false) -> Data? {
+func normalizeWithRect(
+  _ cgImage: CGImage,
+  cropRect: CGRect,
+  targetSize: Int = 256,
+  paddingBottom: CGFloat = 10,
+  flipHorizontal: Bool = false
+) -> Data? {
   guard let cropped = cgImage.cropping(to: cropRect) else { return nil }
 
   let canvasSize = CGFloat(targetSize)
   let paddingSide: CGFloat = 14
-  let paddingBottom: CGFloat = 10
   let maxAvailW = canvasSize - paddingSide * 2
   let maxAvailH = canvasSize - paddingBottom - 14
   let scale = min(maxAvailW / CGFloat(cropped.width), maxAvailH / CGFloat(cropped.height))
@@ -197,12 +202,19 @@ func findRawImage(stem: String) -> URL? {
   return nil
 }
 
-let pairs: [(stems: [String], flip: Bool)] = [
-  (["idle_weak_1", "idle_weak_2"], false),
-  (["work_weak_1", "work_weak_2"], true),
+let pairs: [(stems: [String], flip: Bool, paddingBottom: CGFloat)] = [
+  (["idle_weak_1", "idle_weak_2"], false, 10),
+  (["work_weak_1", "work_weak_2"], true, 10),
+  (["idle_weak_drag"], false, 14),
+  (["suit_weak_drag"], false, 14),
 ]
 
-for pair in pairs {
+let requestedStems = Set(CommandLine.arguments.dropFirst())
+let activePairs = requestedStems.isEmpty
+  ? pairs
+  : pairs.filter { $0.stems.contains(where: { requestedStems.contains($0) }) }
+
+for pair in activePairs {
   var cutImages: [(stem: String, img: CGImage, bounds: CGRect)] = []
   for stem in pair.stems {
     guard let url = findRawImage(stem: stem),
@@ -231,7 +243,12 @@ for pair in pairs {
 
   for item in cutImages {
     let cropRect = allSameDim ? unionBounds : item.bounds
-    guard let pngData = normalizeWithRect(item.img, cropRect: cropRect, flipHorizontal: pair.flip) else {
+    guard let pngData = normalizeWithRect(
+      item.img,
+      cropRect: cropRect,
+      paddingBottom: pair.paddingBottom,
+      flipHorizontal: pair.flip
+    ) else {
       fputs("Failed to normalize weak sprite: \(item.stem)\n", stderr)
       exit(1)
     }

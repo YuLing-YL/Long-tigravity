@@ -208,6 +208,7 @@
         idleAction: "none", // "none" | "laugh" | "dance" | "angry" | "kungfu" | "zen" | "arms"
         workMood: "normal", // "normal" | "annoyed" | "redhead"
         isDragging: false,
+        dragUseSuit: false,
         pendulumAngle: 0,
         pendulumVel: 0,
         pendulumRaf: null,
@@ -319,6 +320,12 @@
           if (cls) petRig.classList.add(cls);
         },
 
+        resolveDragSpriteKey(useSuit) {
+          const weak = isEffectiveWeak();
+          if (useSuit) return weak ? "suit_weak_drag" : "suit_drag";
+          return weak ? "idle_weak_drag" : "idle_drag";
+        },
+
         startDragging() {
           if (this.isDragging) return;
           const useSuit =
@@ -330,10 +337,11 @@
           this.clearTemporaryRigClasses();
           petStage.classList.remove("is-weak-mist");
           this.isDragging = true;
+          this.dragUseSuit = useSuit;
           this.idleAction = "none";
           this.workMood = "normal";
           this.setRigClass("is-dragging");
-          this.showSprite(useSuit ? "suit_drag" : "idle_drag", false);
+          this.showSprite(this.resolveDragSpriteKey(useSuit), false);
 
           this.pendulumAngle = 0;
           this.pendulumVel = 0;
@@ -704,7 +712,11 @@
         },
 
         syncWeakVisuals() {
-          if (this.isDragging || this.mode === "suiting_up" || this.mode === "unsuiting") {
+          if (this.isDragging) {
+            this.showSprite(this.resolveDragSpriteKey(this.dragUseSuit), false);
+            return;
+          }
+          if (this.mode === "suiting_up" || this.mode === "unsuiting") {
             return;
           }
           if (this.mode === "idle" && this.idleAction !== "angry") {

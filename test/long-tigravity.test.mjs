@@ -124,10 +124,12 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
     "idle_drag.png",
     "idle_weak_1.png",
     "idle_weak_2.png",
+    "idle_weak_drag.png",
     "suit_transition.png",
     "suit_stand.png",
     "suit_side.png",
     "suit_drag.png",
+    "suit_weak_drag.png",
     "work_type_1.png",
     "work_type_2.png",
     "work_weak_1.png",
@@ -155,10 +157,12 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.match(hudHtml, /idle_arms/);
   assert.match(hudHtml, /idle_drag/);
   assert.match(hudHtml, /idle_weak_1/);
+  assert.match(hudHtml, /idle_weak_drag/);
   assert.match(hudHtml, /work_weak_1/);
   assert.match(hudHtml, /is-weak-idle/);
   assert.match(hudHtml, /is-weak-working/);
   assert.match(hudHtml, /suit_drag/);
+  assert.match(hudHtml, /suit_weak_drag/);
   assert.match(hudHtml, /activeRunCount >= 2/);
   assert.match(hudHtml, /setInterval\(/);
   assert.match(hudHtml, /window\.chrome\?\.webview/);
