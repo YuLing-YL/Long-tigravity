@@ -158,8 +158,15 @@ After installation, restart Antigravity once and type `/quota-hud` to launch the
 │   ├── quota-provider.mjs       # agy usage --json parser, cache & cooldown guard
 │   ├── history-store.mjs        # Local sampling history & depletion ETA estimator
 │   ├── ui/                      # Sidebar & inline MCP App views (with sparklines)
-│   └── hud/                     # macOS Swift + Windows WPF/WebView2 HUD, frontend & sprites
-├── scripts/                     # esbuild / swiftc / dotnet / WebP & matting scripts
+│   └── hud/
+│       ├── hud.html / hud.css   # Shared transparent frontend, state machine & WebP sprites
+│       ├── mac/                 # macOS Swift (NSPanel + WKWebView) native host
+│       ├── win/                 # Windows .NET 8 WPF + WebView2 native host
+│       ├── pet/                 # 39 transparent sprite PNGs (idle/work/weak/dead)
+│       └── pet-raw/             # Raw reference images & extracted frames
+├── scripts/
+│   ├── build.mjs                # Unified esbuild / swiftc / dotnet / WebP bundler
+│   └── sprites/                 # Offline Swift cutout & transition extraction scripts
 ├── test/                        # Unit & MCP smoke tests
 └── long-tigravity/              # Antigravity plugin bundle (plugin.json/hooks/skills)
 ```

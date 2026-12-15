@@ -89,7 +89,8 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
     fs.accessSync(path.join(pluginDir, "dist", hudBinName), fs.constants.X_OK);
   }
 
-  // Verify Windows HUD source project, installer, and GitHub workflows exist
+  // Verify macOS & Windows HUD source projects, installer, and GitHub workflows exist
+  assert.ok(fs.existsSync(path.join(rootDir, "src", "hud", "mac", "QuotaHud.swift")));
   const winCsproj = fs.readFileSync(path.join(rootDir, "src", "hud", "win", "QuotaHudWin.csproj"), "utf8");
   assert.match(winCsproj, /Microsoft\.Web\.WebView2/);
   assert.match(winCsproj, /IncludeNativeLibrariesForSelfExtract/);

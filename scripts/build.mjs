@@ -220,7 +220,7 @@ async function main() {
   // 4. Compile native floating HUD for the current OS (macOS Swift / Windows .NET 8 WPF + WebView2)
   let builtHudPath = null;
   if (process.platform === "darwin") {
-    const swiftSrc = path.join(rootDir, "src", "hud", "QuotaHud.swift");
+    const swiftSrc = path.join(rootDir, "src", "hud", "mac", "QuotaHud.swift");
     const hudBinOut = path.join(distDir, "quota-hud");
     await execFileAsync(
       "swiftc",

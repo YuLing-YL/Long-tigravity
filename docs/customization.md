@@ -23,12 +23,13 @@
 
 仓库已将所有原始参考图整理保存在 `src/hud/pet-raw/` 下，所有脚本全部使用仓库内相对路径，可离线可重复生成：
 
-- `scripts/cutout-sprites.swift`：基于 Apple Vision 对基础站立/西装/打字原图抠图，并从三视图切出侧身过渡图
-- `scripts/fix-typing-hands.swift`：修补打字第二帧的远侧手落键贴合
-- `scripts/make-expression-sprites.swift`：生成红温生气与工作不耐烦/打工红温表情
-- `scripts/extract-video-and-kungfu-sprites.swift`：提取「捧腹大笑」5 帧序列与「马步出掌」
-- `scripts/extract-dance-and-poses.swift`：提取「奶蛙摇」6 帧序列与「盘腿打坐 / 抱臂」
-- `scripts/make-drag-sprites.swift`：抠出休闲与西装两种「被拎起来」悬空图
+- `scripts/sprites/cutout-sprites.swift`：基于 Apple Vision 对基础站立/西装/打字原图抠图，并从三视图切出侧身过渡图
+- `scripts/sprites/fix-typing-hands.swift`：修补打字第二帧的远侧手落键贴合
+- `scripts/sprites/make-expression-sprites.swift`：生成红温生气与工作不耐烦/打工红温表情
+- `scripts/sprites/extract-video-and-kungfu-sprites.swift`：提取「捧腹大笑」5 帧序列与「马步出掌」
+- `scripts/sprites/extract-dance-and-poses.swift`：提取「奶蛙摇」6 帧序列与「盘腿打坐 / 抱臂」
+- `scripts/sprites/make-drag-sprites.swift`：抠出休闲与西装两种「被拎起来」悬空图
+- `scripts/sprites/cutout-weak-sprites.swift`：生成 `<15%` 虚弱待机/打工/拖拽、以及 `0%` 倒地死亡与倒下/爬起过渡关键帧（含半透明灵魂提取与西装内衬修补）
 
 修改 `src/` 或 `src/hud/pet/` 后运行以下命令重新打包并重启悬浮窗即可生效：
 

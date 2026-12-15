@@ -15,7 +15,7 @@ Antigravity Host (macOS / Windows)
   │           └── spawn detached ──▶ OS Native HUD ─────────┘
   │
   └── Native Floating HUD (Shared dist/hud.html + WebP sprites)
-        ├── macOS: Swift (src/hud/QuotaHud.swift -> dist/quota-hud)
+        ├── macOS: Swift (src/hud/mac/QuotaHud.swift -> dist/quota-hud)
         │     ├── NSPanel + WKWebView + NSMenu + osascript alerts
         │     └── window.webkit.messageHandlers.hud bridge
         └── Windows: C# .NET 8 WPF (src/hud/win/* -> dist/quota-hud.exe)
@@ -26,7 +26,7 @@ Antigravity Host (macOS / Windows)
 
 ## 2. 跨平台共享层与系统适配层
 
-- **零重复 UI 与动画逻辑**：四圆环渲染、本地 30 秒倒计时更新、所有 29 张 3D WebP 动作贴图、单击大笑/奶蛙摇状态机以及 60fps 阻尼拖拽钟摆物理全部位于同一份 `dist/hud.html` 中。
+- **零重复 UI 与动画逻辑**：四圆环渲染、本地 30 秒倒计时更新、所有 39 张 3D WebP 动作贴图、单击大笑/奶蛙摇状态机以及 60fps 阻尼拖拽钟摆物理全部位于同一份 `dist/hud.html` 中。
 - **双桥接消息分发**：`hud.html` 的 `postToHost()` 同时兼容 macOS `WKWebView`（`window.webkit.messageHandlers.hud`）与 Windows `WebView2`（`window.chrome.webview`）；原生侧下发状态统一调用同一组 `window.__set*` / `window.__applyBase64Quota` 接口。
 - **进程与文件系统兼容**：`src/server.mjs` 根据 `process.platform` 自动切换 `quota-hud` vs `quota-hud.exe`、`ps` vs `tasklist`、`kill` vs `taskkill`；`src/quota-provider.mjs` 在 Windows 上同时识别 `.exe / .cmd / .bat` 与 `;` 分隔 `PATH`。
 

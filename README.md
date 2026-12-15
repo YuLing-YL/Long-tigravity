@@ -158,8 +158,15 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 │   ├── quota-provider.mjs       # agy usage --json 解析、缓存与冷却保护
 │   ├── history-store.mjs        # 本地采样历史与消耗速率 / 耗尽时间估算
 │   ├── ui/                      # 侧边栏 & 内联 MCP App 界面（含趋势折线）
-│   └── hud/                     # macOS Swift + Windows WPF/WebView2 悬浮窗、Web 前端与贴图素材
-├── scripts/                     # esbuild / swiftc / dotnet / WebP 打包脚本与抠图工具
+│   └── hud/
+│       ├── hud.html / hud.css   # 跨平台共享透明前端、状态机与 WebP 动画
+│       ├── mac/                 # macOS Swift (NSPanel + WKWebView) 原生宿主
+│       ├── win/                 # Windows .NET 8 WPF + WebView2 原生宿主
+│       ├── pet/                 # 39 张透明背景动作/表情/倒地贴图
+│       └── pet-raw/             # 原始参考图与视频序列帧
+├── scripts/
+│   ├── build.mjs                # esbuild / swiftc / dotnet / WebP 统一构建入口
+│   └── sprites/                 # 离线 Swift 抠图与过渡帧提取脚本
 ├── test/                        # 自动化单元与 MCP 冒烟测试
 └── long-tigravity/              # 标准 Antigravity 插件分发目录（plugin.json/hooks/skills）
 ```
