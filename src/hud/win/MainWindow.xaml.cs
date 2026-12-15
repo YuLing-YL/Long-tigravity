@@ -58,6 +58,7 @@ public partial class MainWindow : Window
     private bool _isPinned;
     private bool _isDemoWorking;
     private bool _isDemoWeak;
+    private bool _isDemoDead;
     private bool _isPaused;
     private bool _notificationsEnabled = true;
     private double _hudScale = 1.0;
@@ -250,6 +251,7 @@ public partial class MainWindow : Window
                 PushHudState(loading: _isFetching, cooldownSec: 0);
                 PushDemoWorkingState();
                 PushDemoWeakState();
+                PushDemoDeadState();
                 PushPetState();
             };
 
@@ -505,6 +507,19 @@ public partial class MainWindow : Window
             PushDemoWeakState();
         };
         menu.Items.Add(demoWeakItem);
+
+        var demoDeadItem = new System.Windows.Controls.MenuItem
+        {
+            Header = "试看死亡状态",
+            IsCheckable = true,
+            IsChecked = _isDemoDead
+        };
+        demoDeadItem.Click += (_, _) =>
+        {
+            _isDemoDead = !_isDemoDead;
+            PushDemoDeadState();
+        };
+        menu.Items.Add(demoDeadItem);
 
         menu.Items.Add(new Separator());
 
@@ -827,6 +842,9 @@ public partial class MainWindow : Window
 
     private void PushDemoWeakState() =>
         EvalJs($"window.__setDemoWeak && window.__setDemoWeak({(_isDemoWeak ? "true" : "false")});");
+
+    private void PushDemoDeadState() =>
+        EvalJs($"window.__setDemoDead && window.__setDemoDead({(_isDemoDead ? "true" : "false")});");
 
     private void PushDragState(bool dragging) =>
         EvalJs($"window.__setPetDragging && window.__setPetDragging({(dragging ? "true" : "false")});");

@@ -90,6 +90,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   private var isPinned = false
   private var isDemoWorking = false
   private var isDemoWeak = false
+  private var isDemoDead = false
   private var isPaused = false
   private var notificationsEnabled = true
   private var hudScale: Double = 1.0
@@ -409,6 +410,11 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     demoWeakItem.state = isDemoWeak ? .on : .off
     menu.addItem(demoWeakItem)
 
+    let demoDeadItem = NSMenuItem(title: "试看死亡状态", action: #selector(menuToggleDemoDead), keyEquivalent: "")
+    demoDeadItem.target = self
+    demoDeadItem.state = isDemoDead ? .on : .off
+    menu.addItem(demoDeadItem)
+
     menu.addItem(NSMenuItem.separator())
 
     let closeItem = NSMenuItem(title: "关闭悬浮窗", action: #selector(menuClose), keyEquivalent: "")
@@ -459,6 +465,11 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   @objc private func menuToggleDemoWeak() {
     isDemoWeak.toggle()
     pushDemoWeakState()
+  }
+
+  @objc private func menuToggleDemoDead() {
+    isDemoDead.toggle()
+    pushDemoDeadState()
   }
 
   @objc private func menuClose() {
@@ -568,6 +579,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     pushHudState(loading: isFetching, cooldownSec: 0)
     pushDemoWorkingState()
     pushDemoWeakState()
+    pushDemoDeadState()
     pushPetState()
   }
 
@@ -631,6 +643,11 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
 
   private func pushDemoWeakState() {
     let js = "window.__setDemoWeak && window.__setDemoWeak(\(isDemoWeak ? "true" : "false"));"
+    webView.evaluateJavaScript(js, completionHandler: nil)
+  }
+
+  private func pushDemoDeadState() {
+    let js = "window.__setDemoDead && window.__setDemoDead(\(isDemoDead ? "true" : "false"));"
     webView.evaluateJavaScript(js, completionHandler: nil)
   }
 

@@ -88,6 +88,9 @@ After installation, restart Antigravity once and type `/quota-hud` to launch the
     <td align="center" width="25%"><img src="src/hud/pet/idle_weak_drag.png" width="110" alt="Weak Drag (Casual)" /><br /><b>Weak Drag (Casual)</b></td>
     <td align="center" width="25%"><img src="src/hud/pet/suit_weak_drag.png" width="110" alt="Weak Drag (Suit)" /><br /><b>Weak Drag (Suit)</b></td>
   </tr>
+  <tr>
+    <td align="center" colspan="4"><img src="src/hud/pet/suit_dead.png" width="120" alt="Quota Exhausted (0%)" /><br /><b>Quota Exhausted (0%) 💀</b></td>
+  </tr>
 </table>
 
 | Action | Pet Reaction |
@@ -98,7 +101,8 @@ After installation, restart Antigravity once and type `/quota-hud` to launch the
 | **25–30s idle** | Randomly snaps into an idle surprise: **Zen Meditation**, **Crossed Arms**, or **Kung-Fu Stance** |
 | **Poke while working** | Doubles typing speed with annoyed horizontal jitter; repeated pokes trigger **Working Redhead** |
 | **Gemini quota < 15%** | Enters **Weak / Exhausted** mode: pale drained head, heavy panting sway, tired mist, slow exhausted typing while working, and exhausted dangling poses (casual & suited) when dragged—also previewable via right-click menu |
-| **Right-Click / `Control + Left-Click`** | Native control menu: Refresh quota now, HUD size (`Small 80%` / `Medium 100%` / `Large 125%`), Always on top, Pause animations (power-saving), Low-quota alerts (`≤15%`), Preview work mode, Preview weak mode, Close HUD |
+| **Gemini quota hits 0%** | Collapses flat in a business suit (`suit_dead`), hides the 4 bottom rings, and shows a live per-second reset countdown above (prioritizes weekly reset if 0%, else 5h reset); clicking twitches with `💀`, dragging lifts with `suit_weak_drag`, and running a task with Claude temporarily switches back to weak-working mode with the 4 rings visible |
+| **Right-Click / `Control + Left-Click`** | Native control menu: Refresh quota now, HUD size (`Small 80%` / `Medium 100%` / `Large 125%`), Always on top, Pause animations (power-saving), Low-quota alerts (`≤15%`), Preview work mode, Preview weak mode, Preview dead mode, Close HUD |
 
 ---
 
@@ -111,7 +115,7 @@ After installation, restart Antigravity once and type `/quota-hud` to launch the
 
 - **Smart Adaptive Refresh**: Refreshes every **30s** while tasks run, **immediately** when a task finishes, and every **5m** when idle.
 - **Hover Details Without Clutter**: Hover any `20px` ring to inspect the exact percentage and a live-ticking local reset countdown.
-- **Low-Quota Alerts & Weak Mode**: Any bucket dropping to `≤ 15%` pulses red and can trigger a native macOS/Windows notification; when Gemini (5h or weekly) drops below `15%`, the pet enters an exhausted pale-headed weak state across idle, working, and dragging (casual & suited).
+- **Low-Quota Alerts, Weak & 0% Collapsed Mode**: Any bucket dropping to `≤ 15%` pulses red and can trigger a native macOS/Windows notification; when Gemini (5h or weekly) drops below `15%`, the pet enters an exhausted pale-headed weak state; when either Gemini 5h or weekly quota hits `0%`, the pet collapses flat in a suit, hides the 4 bottom rings, and displays a per-second reset countdown above (temporarily switching to weak-working mode if a Claude task starts).
 - **Sidebar & Inline Trend Panel**: `/check-quota` opens the native MCP App card view with inline SVG sparklines and estimated depletion time from local samples.
 - **Auto-Restore Across Restarts**: Remembers whether the floating HUD was open and restores it automatically next time Antigravity starts.
 

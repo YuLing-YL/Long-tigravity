@@ -42,6 +42,7 @@ const PET_SPRITE_KEYS = [
   "suit_side",
   "suit_drag",
   "suit_weak_drag",
+  "suit_dead",
   "work_type_1",
   "work_type_2",
   "work_weak_1",

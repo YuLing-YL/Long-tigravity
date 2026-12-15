@@ -10,6 +10,7 @@
 </head>
 <body>
   <div id="hud-shell" class="hud-shell">
+    <div id="hud-dead-countdown" class="hud-dead-countdown" hidden></div>
     <section id="hud-pet-stage" class="hud-pet-stage" data-state="idle">
       <div id="hud-pet-steam" class="hud-pet-steam" aria-hidden="true">
         <span class="steam-puff steam-puff--1"></span>
@@ -84,6 +85,8 @@
       const layerB = document.getElementById("hud-pet-b");
       const petFx = document.getElementById("hud-pet-fx");
       const gaugeEls = Array.from(document.querySelectorAll(".hud-gauge"));
+      const gaugesEl = document.getElementById("hud-gauges");
+      const deadCountdownEl = document.getElementById("hud-dead-countdown");
       const tooltipEl = document.getElementById("hud-tooltip");
 
       const uiState = {
@@ -96,15 +99,85 @@
         activeRunCount: 0,
         demoWorking: false,
         demoWeak: false,
+        demoDead: false,
+        demoDeadResetAt: null,
         isQuotaWeak: false,
+        isQuotaDead: false,
+        deadResetAt: null,
         domHoveredSlot: null,
         hostHoveredSlot: null,
         snapshot: null,
         slots: SLOT_DEFAULTS.map((d) => ({ ...d, item: null })),
       };
 
+      function isEffectiveDead() {
+        return Boolean(uiState.demoDead || uiState.isQuotaDead);
+      }
+
       function isEffectiveWeak() {
-        return Boolean(uiState.demoWeak || uiState.isQuotaWeak);
+        return Boolean(uiState.demoWeak || uiState.isQuotaWeak || isEffectiveDead());
+      }
+
+      function shouldShowDeadLayout() {
+        const wantWorking =
+          uiState.demoWorking ||
+          uiState.hostPetState === "working" ||
+          PetAnimator.mode === "working" ||
+          PetAnimator.mode === "suiting_up";
+        return isEffectiveDead() && !wantWorking;
+      }
+
+      function getActiveDeadResetAt() {
+        if (uiState.isQuotaDead) return uiState.deadResetAt;
+        if (uiState.demoDead) return uiState.demoDeadResetAt;
+        return null;
+      }
+
+      function pad2(n) {
+        return String(Math.max(0, Math.floor(n))).padStart(2, "0");
+      }
+
+      function formatDeadCountdown(resetAt) {
+        if (!resetAt) return "等待额度重置";
+        const target = new Date(resetAt);
+        if (Number.isNaN(target.getTime())) return "等待额度重置";
+        const diffSec = Math.floor((target.getTime() - Date.now()) / 1000);
+        if (diffSec <= 0) return "即将重置";
+        const days = Math.floor(diffSec / 86400);
+        const hours = Math.floor((diffSec % 86400) / 3600);
+        const mins = Math.floor((diffSec % 3600) / 60);
+        const secs = diffSec % 60;
+        if (days > 0) return `${days}d${pad2(hours)}h${pad2(mins)}m${pad2(secs)}s 后重置`;
+        if (hours > 0) return `${hours}h${pad2(mins)}m${pad2(secs)}s 后重置`;
+        if (mins > 0) return `${mins}m${pad2(secs)}s 后重置`;
+        return `${secs}s 后重置`;
+      }
+
+      let deadCountdownTimer = null;
+
+      function syncDeadChrome() {
+        const showDead = shouldShowDeadLayout();
+        const wasHidden = gaugesEl.hidden;
+        gaugesEl.hidden = showDead;
+        deadCountdownEl.hidden = !showDead;
+        if (showDead) {
+          deadCountdownEl.textContent = formatDeadCountdown(getActiveDeadResetAt());
+          uiState.domHoveredSlot = null;
+          uiState.hostHoveredSlot = null;
+          gaugeEls.forEach((el) => el.classList.remove("is-hovered"));
+          if (!deadCountdownTimer) {
+            deadCountdownTimer = setInterval(() => {
+              deadCountdownEl.textContent = formatDeadCountdown(getActiveDeadResetAt());
+            }, 1000);
+          }
+        } else if (deadCountdownTimer) {
+          clearInterval(deadCountdownTimer);
+          deadCountdownTimer = null;
+        }
+        if (wasHidden !== showDead) {
+          renderTooltip();
+          reportSize();
+        }
       }
 
       function postToHost(payload) {
@@ -168,6 +241,10 @@
       window.QUOTA_PET_INTERACTIONS = {
         onIdleClick() {
           if (PetAnimator.mode !== "idle") return;
+          if (isEffectiveDead()) {
+            PetAnimator.triggerDeadClick();
+            return;
+          }
           const now = Date.now();
           PetAnimator.lastUserClickAt = now;
           PetAnimator.idleClickTimes = PetAnimator.idleClickTimes
@@ -232,6 +309,7 @@
         weakBreathTimer: null,
         weakBreathStep: 0,
         weakShiverTimer: null,
+        deadPokeTimer: null,
 
         clearTimers() {
           clearTimeout(this.blinkTimer);
@@ -244,6 +322,7 @@
           clearTimeout(this.typingTimer);
           clearTimeout(this.weakBreathTimer);
           clearTimeout(this.weakShiverTimer);
+          clearTimeout(this.deadPokeTimer);
           clearTimeout(this.landingTimer);
           if (this.pendulumRaf !== null) {
             cancelAnimationFrame(this.pendulumRaf);
@@ -297,6 +376,7 @@
             "is-zen",
             "is-impatient",
             "is-weak-shiver",
+            "is-dead-poke",
             "is-clicked",
             "is-dragging",
             "is-landing",
@@ -308,6 +388,7 @@
           petRig.classList.remove(
             "is-idle",
             "is-weak-idle",
+            "is-dead",
             "is-transitioning",
             "is-working",
             "is-weak-working",
@@ -329,6 +410,7 @@
         startDragging() {
           if (this.isDragging) return;
           const useSuit =
+            isEffectiveDead() ||
             this.mode === "working" ||
             this.mode === "suiting_up" ||
             uiState.demoWorking ||
@@ -485,6 +567,18 @@
           triggerFx("💦");
         },
 
+        triggerDeadClick() {
+          if (uiState.paused || this.mode !== "idle") return;
+          clearTimeout(this.deadPokeTimer);
+          petRig.classList.remove("is-dead-poke");
+          void petRig.offsetWidth;
+          petRig.classList.add("is-dead-poke");
+          triggerFx("💀");
+          this.deadPokeTimer = setTimeout(() => {
+            petRig.classList.remove("is-dead-poke");
+          }, 380);
+        },
+
         scheduleWeakBreath() {
           clearTimeout(this.weakBreathTimer);
           if (uiState.paused || this.mode !== "idle" || this.idleAction !== "none" || !isEffectiveWeak()) {
@@ -628,7 +722,11 @@
           this.lastUserClickAt = Date.now();
           this.clearTemporaryRigClasses();
           petStage.dataset.state = "idle";
-          if (isEffectiveWeak()) {
+          if (isEffectiveDead()) {
+            petStage.classList.remove("is-weak-mist");
+            this.showSprite("suit_dead", !uiState.paused);
+            this.setRigClass("is-dead");
+          } else if (isEffectiveWeak()) {
             this.weakBreathStep = 0;
             this.showSprite("idle_weak_1", !uiState.paused);
             this.setRigClass("is-weak-idle");
@@ -645,6 +743,7 @@
               this.schedulePassivePose();
             }
           }
+          syncDeadChrome();
         },
 
         scheduleTypingTick() {
@@ -709,17 +808,19 @@
             this.setRigClass("is-working");
           }
           this.scheduleTypingTick();
+          syncDeadChrome();
         },
 
         syncWeakVisuals() {
+          syncDeadChrome();
           if (this.isDragging) {
-            this.showSprite(this.resolveDragSpriteKey(this.dragUseSuit), false);
+            this.showSprite(this.resolveDragSpriteKey(isEffectiveDead() ? true : this.dragUseSuit), false);
             return;
           }
           if (this.mode === "suiting_up" || this.mode === "unsuiting") {
             return;
           }
-          if (this.mode === "idle" && this.idleAction !== "angry") {
+          if (this.mode === "idle" && (this.idleAction !== "angry" || isEffectiveDead())) {
             this.enterIdle();
           } else if (this.mode === "working" && this.workMood !== "redhead") {
             this.enterWorking();
@@ -735,16 +836,23 @@
           this.idleClickTimes = [];
           this.clearTemporaryRigClasses();
           petStage.dataset.state = "suiting_up";
+          syncDeadChrome();
           this.setRigClass("is-transitioning");
-          this.showSprite("idle_side", true);
-          triggerFx("👔");
+          const fromDead = isEffectiveDead();
+          this.showSprite(fromDead ? "suit_stand" : "idle_side", true);
+          triggerFx(fromDead ? "💦" : "👔");
 
-          const steps = [
-            { at: 160, key: "suit_transition" },
-            { at: 360, key: "suit_stand" },
-            { at: 560, key: "suit_side" },
-            { at: 740, key: isEffectiveWeak() ? "work_weak_1" : "work_type_1" },
-          ];
+          const steps = fromDead
+            ? [
+                { at: 160, key: "suit_side" },
+                { at: 320, key: "work_weak_1" },
+              ]
+            : [
+                { at: 160, key: "suit_transition" },
+                { at: 360, key: "suit_stand" },
+                { at: 560, key: "suit_side" },
+                { at: 740, key: isEffectiveWeak() ? "work_weak_1" : "work_type_1" },
+              ];
           steps.forEach((st) => {
             this.transitionTimers.push(
               setTimeout(() => {
@@ -758,7 +866,7 @@
             setTimeout(() => {
               if (this.mode !== "suiting_up") return;
               this.enterWorking();
-            }, 900),
+            }, fromDead ? 480 : 900),
           );
         },
 
@@ -774,11 +882,14 @@
           this.setRigClass("is-transitioning");
           this.showSprite("suit_side", true);
 
-          const steps = [
-            { at: 170, key: "suit_stand" },
-            { at: 340, key: "suit_transition" },
-            { at: 520, key: "idle_side" },
-          ];
+          const toDead = isEffectiveDead();
+          const steps = toDead
+            ? [{ at: 180, key: "suit_stand" }]
+            : [
+                { at: 170, key: "suit_stand" },
+                { at: 340, key: "suit_transition" },
+                { at: 520, key: "idle_side" },
+              ];
           steps.forEach((st) => {
             this.transitionTimers.push(
               setTimeout(() => {
@@ -791,9 +902,9 @@
           this.transitionTimers.push(
             setTimeout(() => {
               if (this.mode !== "unsuiting") return;
-              triggerFx("✨");
+              if (!toDead) triggerFx("✨");
               this.enterIdle();
-            }, 690),
+            }, toDead ? 360 : 690),
           );
         },
 
@@ -926,12 +1037,20 @@
         uiState.snapshot = snap;
         uiState.slots = mapBucketsToFourGauges(snap?.quotas);
         const prevWeak = isEffectiveWeak();
+        const prevDead = isEffectiveDead();
+        const gwItem = uiState.slots[1]?.item;
+        const g5hItem = uiState.slots[0]?.item;
+        const gwZero = gwItem && typeof gwItem.remainingPercent === "number" && gwItem.remainingPercent <= 0;
+        const g5hZero = g5hItem && typeof g5hItem.remainingPercent === "number" && g5hItem.remainingPercent <= 0;
+        uiState.isQuotaDead = Boolean(gwZero || g5hZero);
+        uiState.deadResetAt = gwZero ? (gwItem.resetAt || null) : g5hZero ? (g5hItem.resetAt || null) : null;
         uiState.isQuotaWeak = [uiState.slots[0], uiState.slots[1]].some(
           (s) => s?.item && typeof s.item.remainingPercent === "number" && s.item.remainingPercent < 15,
         );
         renderGauges();
+        syncDeadChrome();
         renderTooltip();
-        if (prevWeak !== isEffectiveWeak()) {
+        if (prevWeak !== isEffectiveWeak() || prevDead !== isEffectiveDead()) {
           PetAnimator.syncWeakVisuals();
         }
       }
@@ -957,6 +1076,13 @@
         }
 
         shell.classList.add("is-hovered");
+        if (gaugesEl.hidden) {
+          if (uiState.hostHoveredSlot !== null) {
+            uiState.hostHoveredSlot = null;
+            renderTooltip();
+          }
+          return;
+        }
         let matchedSlot = null;
         gaugeEls.forEach((el, idx) => {
           const r = el.getBoundingClientRect();
@@ -1025,6 +1151,9 @@
           PetAnimator.clearTemporaryRigClasses();
           if (PetAnimator.mode === "working" || uiState.demoWorking || uiState.hostPetState === "working") {
             PetAnimator.showSprite(isEffectiveWeak() ? "work_weak_1" : "work_type_1", false);
+          } else if (isEffectiveDead()) {
+            PetAnimator.idleAction = "none";
+            PetAnimator.showSprite("suit_dead", false);
           } else {
             PetAnimator.idleAction = "none";
             PetAnimator.showSprite(isEffectiveWeak() ? "idle_weak_1" : "idle_stand", false);
@@ -1032,7 +1161,9 @@
         } else if (PetAnimator.mode === "working") {
           PetAnimator.scheduleTypingTick();
         } else if (PetAnimator.mode === "idle") {
-          if (isEffectiveWeak()) {
+          if (isEffectiveDead()) {
+            // Keep dead sprite static
+          } else if (isEffectiveWeak()) {
             PetAnimator.scheduleWeakBreath();
           } else {
             PetAnimator.scheduleBlink();
@@ -1055,6 +1186,12 @@
 
       window.__setDemoWeak = function (flag) {
         uiState.demoWeak = Boolean(flag);
+        PetAnimator.syncWeakVisuals();
+      };
+
+      window.__setDemoDead = function (flag) {
+        uiState.demoDead = Boolean(flag);
+        uiState.demoDeadResetAt = uiState.demoDead ? Date.now() + 2 * 3600 * 1000 : null;
         PetAnimator.syncWeakVisuals();
       };
 

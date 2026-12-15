@@ -107,6 +107,201 @@ func floodFillWhiteFallback(cgImage: CGImage) -> CGImage? {
   return ctx.makeImage()
 }
 
+func cutoutSuitDead(cgImage: CGImage) -> CGImage? {
+  guard let visionCG = visionCutout(cgImage: cgImage) else {
+    return floodFillWhiteFallback(cgImage: cgImage)
+  }
+
+  let w = cgImage.width
+  let h = cgImage.height
+  let bytesPerRow = w * 4
+  let colorSpace = CGColorSpaceCreateDeviceRGB()
+  let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+
+  var origRaw = [UInt8](repeating: 0, count: h * bytesPerRow)
+  var vRaw = [UInt8](repeating: 0, count: h * bytesPerRow)
+
+  guard let oCtx = CGContext(data: &origRaw, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bytesPerRow, space: colorSpace, bitmapInfo: bitmapInfo),
+        let vCtx = CGContext(data: &vRaw, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bytesPerRow, space: colorSpace, bitmapInfo: bitmapInfo) else {
+    return visionCG
+  }
+  oCtx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+  vCtx.draw(visionCG, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+  // 1. Flood-fill from image borders across transparent Vision pixels to distinguish exterior vs interior holes (e.g. white dress shirt)
+  var exterior = [Bool](repeating: false, count: w * h)
+  var queue = [(Int, Int)]()
+  queue.reserveCapacity(w * 2 + h * 2)
+
+  func tryEnqueueExterior(_ x: Int, _ y: Int) {
+    let p = y * w + x
+    if !exterior[p] && vRaw[p * 4 + 3] <= 12 {
+      exterior[p] = true
+      queue.append((x, y))
+    }
+  }
+  for x in 0..<w {
+    tryEnqueueExterior(x, 0)
+    tryEnqueueExterior(x, h - 1)
+  }
+  for y in 0..<h {
+    tryEnqueueExterior(0, y)
+    tryEnqueueExterior(w - 1, y)
+  }
+
+  var head = 0
+  while head < queue.count {
+    let (cx, cy) = queue[head]
+    head += 1
+    for (nx, ny) in [(cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)] {
+      if nx >= 0, nx < w, ny >= 0, ny < h {
+        tryEnqueueExterior(nx, ny)
+      }
+    }
+  }
+
+  // Fill interior holes (such as the white shirt inside the jacket) from origRaw
+  for p in 0..<(w * h) {
+    if !exterior[p] && vRaw[p * 4 + 3] < 245 {
+      let i = p * 4
+      vRaw[i] = origRaw[i]
+      vRaw[i + 1] = origRaw[i + 1]
+      vRaw[i + 2] = origRaw[i + 2]
+      vRaw[i + 3] = 255
+    }
+  }
+
+  // 2. Recover the floating translucent icy-blue soul wisp in exterior pixels
+  var soulMask = [Bool](repeating: false, count: w * h)
+  var soulQueue = [(Int, Int)]()
+  for y in 0..<h {
+    for x in 0..<w {
+      let p = y * w + x
+      if !exterior[p] { continue }
+      let i = p * 4
+      let r = Int(origRaw[i]), g = Int(origRaw[i + 1]), b = Int(origRaw[i + 2])
+      let dist = 255 - min(r, min(g, b))
+      if dist >= 10 && (b - r) >= 6 {
+        soulMask[p] = true
+        soulQueue.append((x, y))
+      }
+    }
+  }
+
+  var sHead = 0
+  while sHead < soulQueue.count {
+    let (cx, cy) = soulQueue[sHead]
+    sHead += 1
+    for (nx, ny) in [(cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)] {
+      if nx >= 0, nx < w, ny >= 0, ny < h {
+        let np = ny * w + nx
+        if exterior[np] && !soulMask[np] {
+          let i = np * 4
+          let r = Int(origRaw[i]), g = Int(origRaw[i + 1]), b = Int(origRaw[i + 2])
+          let dist = 255 - min(r, min(g, b))
+          // Keep expanding only through pixels noticeably tinted/non-white with cool tint
+          if dist >= 7 && (b - r) >= 3 {
+            soulMask[np] = true
+            soulQueue.append((nx, ny))
+          }
+        }
+      }
+    }
+  }
+
+  // Fill interior white highlight holes inside soulMask
+  var outsideSoul = [Bool](repeating: false, count: w * h)
+  var osQueue = [(Int, Int)]()
+  func tryEnqueueOutsideSoul(_ x: Int, _ y: Int) {
+    let p = y * w + x
+    if !outsideSoul[p] && exterior[p] && !soulMask[p] {
+      outsideSoul[p] = true
+      osQueue.append((x, y))
+    }
+  }
+  for x in 0..<w {
+    tryEnqueueOutsideSoul(x, 0)
+    tryEnqueueOutsideSoul(x, h - 1)
+  }
+  for y in 0..<h {
+    tryEnqueueOutsideSoul(0, y)
+    tryEnqueueOutsideSoul(w - 1, y)
+  }
+  var osHead = 0
+  while osHead < osQueue.count {
+    let (cx, cy) = osQueue[osHead]
+    osHead += 1
+    for (nx, ny) in [(cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)] {
+      if nx >= 0, nx < w, ny >= 0, ny < h {
+        tryEnqueueOutsideSoul(nx, ny)
+      }
+    }
+  }
+
+  // Compute inward distance from outsideSoul so bright specular highlights inside the ghost stay smoothly opaque
+  var soulDepth = [Int](repeating: 0, count: w * h)
+  var depthQueue = [(Int, Int)]()
+  for y in 0..<h {
+    for x in 0..<w {
+      let p = y * w + x
+      if exterior[p] && !outsideSoul[p] {
+        // Check if adjacent to outsideSoul
+        let hasOutsideNeighbor = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)].contains { nx, ny in
+          nx >= 0 && nx < w && ny >= 0 && ny < h && outsideSoul[ny * w + nx]
+        }
+        if hasOutsideNeighbor {
+          soulDepth[p] = 1
+          depthQueue.append((x, y))
+        }
+      }
+    }
+  }
+  var dHead = 0
+  while dHead < depthQueue.count {
+    let (cx, cy) = depthQueue[dHead]
+    dHead += 1
+    let nextDepth = soulDepth[cy * w + cx] + 1
+    if nextDepth > 28 { continue }
+    for (nx, ny) in [(cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)] {
+      if nx >= 0, nx < w, ny >= 0, ny < h {
+        let np = ny * w + nx
+        if exterior[np] && !outsideSoul[np] && soulDepth[np] == 0 {
+          soulDepth[np] = nextDepth
+          depthQueue.append((nx, ny))
+        }
+      }
+    }
+  }
+
+  for p in 0..<(w * h) {
+    guard exterior[p] && !outsideSoul[p] else { continue }
+    let i = p * 4
+    let r = Double(origRaw[i])
+    let g = Double(origRaw[i + 1])
+    let b = Double(origRaw[i + 2])
+    let dist = 255.0 - min(r, min(g, b))
+    let depth = soulDepth[p] == 0 ? 28 : soulDepth[p]
+    let edgeAlpha = min(0.86, max(0.0, (dist - 6.0) / 30.0))
+    let innerAlpha = depth <= 4 ? 0.0 : min(0.86, Double(depth - 4) / 14.0 * 0.84)
+    let a = max(edgeAlpha, innerAlpha)
+    if a <= 0.02 { continue }
+    let denom = max(0.28, a)
+    let rawFr = min(255.0, max(195.0, 255.0 - (255.0 - r) / denom))
+    let rawFg = min(255.0, max(205.0, 255.0 - (255.0 - g) / denom))
+    let rawFb = min(255.0, max(222.0, 255.0 - (255.0 - b) / denom))
+    let blendHighlight = min(1.0, max(0.0, Double(depth - 6) / 10.0)) * max(0.0, 1.0 - dist / 24.0)
+    let fr = rawFr * (1.0 - blendHighlight) + 238.0 * blendHighlight
+    let fg = rawFg * (1.0 - blendHighlight) + 244.0 * blendHighlight
+    let fb = rawFb * (1.0 - blendHighlight) + 255.0 * blendHighlight
+    vRaw[i] = UInt8(round(fr * a))
+    vRaw[i + 1] = UInt8(round(fg * a))
+    vRaw[i + 2] = UInt8(round(fb * a))
+    vRaw[i + 3] = UInt8(round(a * 255.0))
+  }
+
+  return vCtx.makeImage()
+}
+
 func loadCGImage(at url: URL) -> CGImage? {
   guard let nsImg = NSImage(contentsOf: url),
         var rect = Optional(CGRect(origin: .zero, size: nsImg.size)),
@@ -207,6 +402,7 @@ let pairs: [(stems: [String], flip: Bool, paddingBottom: CGFloat)] = [
   (["work_weak_1", "work_weak_2"], true, 10),
   (["idle_weak_drag"], false, 14),
   (["suit_weak_drag"], false, 14),
+  (["suit_dead"], false, 10),
 ]
 
 let requestedStems = Set(CommandLine.arguments.dropFirst())
@@ -222,7 +418,10 @@ for pair in activePairs {
       fputs("Missing or unreadable weak raw image for stem: \(stem) in \(rawDir.path)\n", stderr)
       exit(1)
     }
-    guard let cut = visionCutout(cgImage: cgImg) ?? floodFillWhiteFallback(cgImage: cgImg),
+    let rawCut: CGImage? = (stem == "suit_dead")
+      ? cutoutSuitDead(cgImage: cgImg)
+      : (visionCutout(cgImage: cgImg) ?? floodFillWhiteFallback(cgImage: cgImg))
+    guard let cut = rawCut,
           let b = alphaBounds(cut) else {
       fputs("Failed to cut out weak sprite: \(stem)\n", stderr)
       exit(1)
