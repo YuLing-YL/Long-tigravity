@@ -181,6 +181,61 @@ body {
   background: var(--qm-surface-elevated);
 }
 
+.qm-btn--xs {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.qm-trend-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.qm-trend-bar[hidden] {
+  display: none;
+}
+
+.qm-seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--qm-surface);
+  border: 1px solid var(--qm-border-soft);
+  border-radius: var(--qm-radius-pill);
+  padding: 2px 4px 2px 8px;
+}
+
+.qm-trend-label {
+  font-size: 11px;
+  color: var(--qm-text-muted);
+  margin-right: 2px;
+}
+
+.qm-seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--qm-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: var(--qm-radius-pill);
+  cursor: pointer;
+}
+
+.qm-seg-btn.is-active {
+  background: var(--qm-info-bg);
+  color: var(--qm-info);
+}
+
+.qm-export-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .qm-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -386,6 +441,11 @@ body {
 .qm-eta-pill--critical {
   color: var(--qm-danger);
   font-weight: 600;
+}
+
+.qm-eta-pill--ok {
+  color: var(--qm-ok);
+  font-weight: 500;
 }
 
 .qm-diag {

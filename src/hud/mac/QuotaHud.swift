@@ -94,7 +94,12 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   private var isPaused = false
   private var notificationsEnabled = true
   private var hudScale: Double = 1.0
+  private var lowThreshold: Int = 15
   private var alertedLowBuckets = Set<String>()
+  private var lastBucketPercents = [String: Double]()
+  private var lastQuotaStatus: String = "init"
+  private var lastQuotaSummary: String = "暂无"
+  private var screenObserver: NSObjectProtocol?
 
   private var isFetching = false
   private var isPollingActivity = false
@@ -134,6 +139,12 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     if defaults.object(forKey: "LongTigravityHudAlerts") != nil {
       self.notificationsEnabled = defaults.bool(forKey: "LongTigravityHudAlerts")
     }
+    let savedThreshold = defaults.object(forKey: "LongTigravityLowThreshold") != nil
+      ? defaults.integer(forKey: "LongTigravityLowThreshold")
+      : 15
+    if [10, 15, 20].contains(savedThreshold) {
+      self.lowThreshold = savedThreshold
+    }
     super.init()
   }
 
@@ -146,6 +157,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     setupContextMenuMonitor()
     setupHoverMonitors()
     setupWorkspaceObserver()
+    setupScreenObserver()
     loadHtml()
 
     syncVisibility(with: NSWorkspace.shared.frontmostApplication)
@@ -184,6 +196,10 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     if let monitor = hoverGlobalMonitor {
       NSEvent.removeMonitor(monitor)
       hoverGlobalMonitor = nil
+    }
+    if let observer = screenObserver {
+      NotificationCenter.default.removeObserver(observer)
+      screenObserver = nil
     }
     refreshTimer?.invalidate()
     activityTimer?.invalidate()
@@ -233,22 +249,26 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
     let defaults = UserDefaults.standard
-    let originX: CGFloat
-    let originY: CGFloat
+    let rawOriginX: CGFloat
+    let rawOriginY: CGFloat
     if defaults.object(forKey: "LongTigravityOriginX") != nil,
        defaults.object(forKey: "LongTigravityOriginY") != nil {
-      originX = CGFloat(defaults.double(forKey: "LongTigravityOriginX"))
-      originY = CGFloat(defaults.double(forKey: "LongTigravityOriginY"))
+      rawOriginX = CGFloat(defaults.double(forKey: "LongTigravityOriginX"))
+      rawOriginY = CGFloat(defaults.double(forKey: "LongTigravityOriginY"))
     } else if defaults.object(forKey: "QuotaHudOriginX") != nil,
               defaults.object(forKey: "QuotaHudOriginY") != nil {
-      originX = CGFloat(defaults.double(forKey: "QuotaHudOriginX"))
-      originY = CGFloat(defaults.double(forKey: "QuotaHudOriginY"))
+      rawOriginX = CGFloat(defaults.double(forKey: "QuotaHudOriginX"))
+      rawOriginY = CGFloat(defaults.double(forKey: "QuotaHudOriginY"))
     } else {
-      originX = screenFrame.maxX - initialWidth - 20
-      originY = screenFrame.maxY - initialHeight - 56
+      rawOriginX = screenFrame.maxX - initialWidth - 20
+      rawOriginY = screenFrame.maxY - initialHeight - 56
     }
 
-    let rect = NSRect(x: originX, y: originY, width: initialWidth, height: initialHeight)
+    let clampedOrigin = clampOriginToVisibleScreens(
+      NSPoint(x: rawOriginX, y: rawOriginY),
+      size: NSSize(width: initialWidth, height: initialHeight)
+    )
+    let rect = NSRect(x: clampedOrigin.x, y: clampedOrigin.y, width: initialWidth, height: initialHeight)
     panel = FloatingPanel(
       contentRect: rect,
       styleMask: [.borderless, .nonactivatingPanel],
@@ -395,10 +415,22 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     pauseItem.state = isPaused ? .on : .off
     menu.addItem(pauseItem)
 
-    let alertsItem = NSMenuItem(title: "低额度系统提醒 (≤15%)", action: #selector(menuToggleAlerts), keyEquivalent: "")
+    let alertsItem = NSMenuItem(title: "低额度系统提醒 (≤\(lowThreshold)%)", action: #selector(menuToggleAlerts), keyEquivalent: "")
     alertsItem.target = self
     alertsItem.state = notificationsEnabled ? .on : .off
     menu.addItem(alertsItem)
+
+    let thresholdMenu = NSMenu(title: "预警阈值")
+    for val in [10, 15, 20] {
+      let item = NSMenuItem(title: "\(val)%", action: #selector(menuSelectLowThreshold(_:)), keyEquivalent: "")
+      item.target = self
+      item.tag = val
+      item.state = lowThreshold == val ? .on : .off
+      thresholdMenu.addItem(item)
+    }
+    let thresholdParent = NSMenuItem(title: "预警阈值 (≤\(lowThreshold)%)", action: nil, keyEquivalent: "")
+    thresholdParent.submenu = thresholdMenu
+    menu.addItem(thresholdParent)
 
     let demoWorkItem = NSMenuItem(title: "试看工作动画", action: #selector(menuToggleDemoWork), keyEquivalent: "")
     demoWorkItem.target = self
@@ -416,6 +448,10 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     menu.addItem(demoDeadItem)
 
     menu.addItem(NSMenuItem.separator())
+
+    let diagItem = NSMenuItem(title: "复制诊断信息", action: #selector(menuCopyDiagnostics), keyEquivalent: "")
+    diagItem.target = self
+    menu.addItem(diagItem)
 
     let closeItem = NSMenuItem(title: "关闭悬浮窗", action: #selector(menuClose), keyEquivalent: "")
     closeItem.target = self
@@ -455,6 +491,36 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   @objc private func menuToggleAlerts() {
     notificationsEnabled.toggle()
     UserDefaults.standard.set(notificationsEnabled, forKey: "LongTigravityHudAlerts")
+  }
+
+  @objc private func menuSelectLowThreshold(_ sender: NSMenuItem) {
+    let val = sender.tag
+    guard [10, 15, 20].contains(val) else { return }
+    lowThreshold = val
+    UserDefaults.standard.set(val, forKey: "LongTigravityLowThreshold")
+    pushLowThreshold()
+  }
+
+  @objc private func menuCopyDiagnostics() {
+    let iso = lastFetchDate.map { ISO8601DateFormatter().string(from: $0) } ?? "none"
+    let report = [
+      "Long-tigravity Diagnostics (macOS)",
+      "PID: \(ProcessInfo.processInfo.processIdentifier)",
+      "Scale: \(String(format: "%.2f", hudScale))",
+      "LowThreshold: \(lowThreshold)%",
+      "Notifications: \(notificationsEnabled)",
+      "Pinned: \(isPinned), Paused: \(isPaused)",
+      "PetState: \(petState), ActiveRuns: \(activeRunCount)",
+      "Fetcher: \(config.fetcherPath)",
+      "ActivityFile: \(config.activityFilePath)",
+      "LastFetch: \(iso) (status=\(lastQuotaStatus))",
+      "Quotas: \(lastQuotaSummary)",
+    ].joined(separator: "\n")
+
+    let pb = NSPasteboard.general
+    pb.clearContents()
+    pb.setString(report, forType: .string)
+    HudController.postSystemNotification(title: "Long-tigravity 诊断信息", message: "已复制脱敏诊断信息到剪贴板。")
   }
 
   @objc private func menuToggleDemoWork() {
@@ -523,6 +589,49 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     }
   }
 
+  private func setupScreenObserver() {
+    screenObserver = NotificationCenter.default.addObserver(
+      forName: NSApplication.didChangeScreenParametersNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        let frame = self.panel.frame
+        let clamped = self.clampOriginToVisibleScreens(frame.origin, size: frame.size)
+        if clamped != frame.origin {
+          self.panel.setFrameOrigin(clamped)
+        }
+      }
+    }
+  }
+
+  private func clampOriginToVisibleScreens(_ origin: NSPoint, size: NSSize) -> NSPoint {
+    let screens = NSScreen.screens
+    guard !screens.isEmpty else { return origin }
+
+    let candidateRect = NSRect(origin: origin, size: size)
+    var targetScreen = screens.first { $0.visibleFrame.insetBy(dx: -16, dy: -16).intersects(candidateRect) }
+    if targetScreen == nil {
+      targetScreen = screens.min { a, b in
+        let ac = NSPoint(x: a.visibleFrame.midX, y: a.visibleFrame.midY)
+        let bc = NSPoint(x: b.visibleFrame.midX, y: b.visibleFrame.midY)
+        let da = hypot(origin.x - ac.x, origin.y - ac.y)
+        let db = hypot(origin.x - bc.x, origin.y - bc.y)
+        return da < db
+      }
+    }
+    let vf = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let minX = vf.minX - size.width + 32
+    let maxX = vf.maxX - 32
+    let minY = vf.minY - size.height + 32
+    let maxY = vf.maxY - 32
+    return NSPoint(
+      x: min(max(origin.x, minX), maxX),
+      y: min(max(origin.y, minY), maxY)
+    )
+  }
+
   private func setupWorkspaceObserver() {
     NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didActivateApplicationNotification,
@@ -576,6 +685,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     pushHudScale()
     pushHudPaused()
+    pushLowThreshold()
     pushHudState(loading: isFetching, cooldownSec: 0)
     pushDemoWorkingState()
     pushDemoWeakState()
@@ -599,6 +709,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
         frame.size.width = max(104, min(260, targetWidth))
         frame.size.height = targetHeight
         frame.origin.y = topY - targetHeight
+        frame.origin = clampOriginToVisibleScreens(frame.origin, size: frame.size)
         panel.setFrame(frame, display: true)
       }
 
@@ -623,6 +734,11 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
 
   private func pushHudPaused() {
     let js = "window.__setHudPaused && window.__setHudPaused(\(isPaused ? "true" : "false"));"
+    webView.evaluateJavaScript(js, completionHandler: nil)
+  }
+
+  private func pushLowThreshold() {
+    let js = "window.__setLowThreshold && window.__setLowThreshold(\(lowThreshold));"
     webView.evaluateJavaScript(js, completionHandler: nil)
   }
 
@@ -670,34 +786,60 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   }
 
   private func checkLowQuotaNotifications(_ jsonText: String) {
-    guard notificationsEnabled,
-          let data = jsonText.data(using: .utf8),
-          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          (root["status"] as? String) == "ok",
+    guard let data = jsonText.data(using: .utf8),
+          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      return
+    }
+    let status = (root["status"] as? String) ?? "error"
+    lastQuotaStatus = status
+    guard status == "ok",
           let quotas = root["quotas"] as? [[String: Any]] else {
       return
     }
+
+    var summaryParts = [String]()
+    let threshold = Double(lowThreshold)
 
     for bucket in quotas {
       guard let id = bucket["id"] as? String,
             let pct = bucket["remainingPercent"] as? Double else {
         continue
       }
+      let pctText = pct.rounded() == pct ? "\(Int(pct))%" : String(format: "%.1f%%", pct)
+      summaryParts.append("\(id)=\(pctText)")
+
       let resetAt = (bucket["resetAt"] as? String) ?? ""
       let alertKey = "\(id)|\(resetAt)"
+      let group = (bucket["group"] as? String) ?? id
+      let win = (bucket["window"] as? String) ?? ""
 
-      if pct <= 15.0 {
-        if !alertedLowBuckets.contains(alertKey) {
-          alertedLowBuckets.insert(alertKey)
-          let group = (bucket["group"] as? String) ?? id
-          let win = (bucket["window"] as? String) ?? ""
-          let pctText = pct.rounded() == pct ? "\(Int(pct))%" : String(format: "%.1f%%", pct)
-          let body = "\(group) \(win) 仅剩 \(pctText)，请留意额度消耗。"
-          HudController.postSystemNotification(title: "Long-tigravity 额度预警", message: body)
+      if notificationsEnabled {
+        if let prevPct = lastBucketPercents[id],
+           id == "gemini-5h" || id == "gemini-weekly",
+           (prevPct <= threshold && pct >= 90.0) || (pct - prevPct >= 50.0 && pct >= 80.0) {
+          let label = win.isEmpty ? group : "\(group) \(win)"
+          HudController.postSystemNotification(
+            title: "Long-tigravity 额度已恢复",
+            message: "\(label) 额度已重置恢复至 \(pctText)，小宠满血复活！"
+          )
         }
-      } else if pct > 20.0 {
-        alertedLowBuckets = alertedLowBuckets.filter { !$0.hasPrefix("\(id)|") }
+
+        if pct <= threshold {
+          if !alertedLowBuckets.contains(alertKey) {
+            alertedLowBuckets.insert(alertKey)
+            let body = "\(group) \(win) 仅剩 \(pctText)，请留意额度消耗。"
+            HudController.postSystemNotification(title: "Long-tigravity 额度预警", message: body)
+          }
+        } else if pct > threshold + 5.0 {
+          alertedLowBuckets = alertedLowBuckets.filter { !$0.hasPrefix("\(id)|") }
+        }
       }
+
+      lastBucketPercents[id] = pct
+    }
+
+    if !summaryParts.isEmpty {
+      lastQuotaSummary = summaryParts.joined(separator: ", ")
     }
   }
 

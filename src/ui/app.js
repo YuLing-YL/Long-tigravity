@@ -10,6 +10,7 @@ const state = {
   snapshot: null,
   loading: false,
   isDemoMode: false,
+  trendRange: "24h",
 };
 
 const el = {
@@ -22,6 +23,11 @@ const el = {
   creditsValue: document.getElementById("qm-credits-value"),
   checkedValue: document.getElementById("qm-checked-value"),
   notice: document.getElementById("qm-notice"),
+  trendBar: document.getElementById("qm-trend-bar"),
+  range24hBtn: document.getElementById("qm-range-24h"),
+  range7dBtn: document.getElementById("qm-range-7d"),
+  exportJsonBtn: document.getElementById("qm-export-json"),
+  exportCsvBtn: document.getElementById("qm-export-csv"),
   content: document.getElementById("qm-content"),
   rawDetails: document.getElementById("qm-raw-details"),
   rawPre: document.getElementById("qm-raw-pre"),
@@ -195,7 +201,10 @@ function renderQuotaCards(quotas, history) {
     meta.appendChild(rightMeta);
     card.appendChild(meta);
 
-    const trend = item.id && history?.buckets ? history.buckets[item.id] : null;
+    const trend =
+      item.id && history
+        ? history.ranges?.[state.trendRange]?.[item.id] || history.buckets?.[item.id] || null
+        : null;
     if (trend && Array.isArray(trend.points) && trend.points.length >= 2) {
       const trendRow = document.createElement("div");
       trendRow.className = "qm-trend-row";
@@ -205,7 +214,9 @@ function renderQuotaCards(quotas, history) {
       etaPill.className = "qm-eta-pill";
       if (trend.burnRatePerHour && trend.etaText) {
         etaPill.textContent = `-${trend.burnRatePerHour}%/h · ${trend.etaText}`;
-        if (trend.etaMinutes !== null && trend.etaMinutes <= 60) {
+        if (trend.willExhaustBeforeReset === false) {
+          etaPill.classList.add("qm-eta-pill--ok");
+        } else if (trend.etaMinutes !== null && trend.etaMinutes <= 60) {
           etaPill.classList.add("qm-eta-pill--critical");
         } else if (trend.etaMinutes !== null && trend.etaMinutes <= 180) {
           etaPill.classList.add("qm-eta-pill--warn");
@@ -330,7 +341,9 @@ function renderSnapshot(snapshot) {
   }
 
   clearElement(el.content);
-  if (Array.isArray(snapshot.quotas) && snapshot.quotas.length > 0) {
+  const hasQuotas = Array.isArray(snapshot.quotas) && snapshot.quotas.length > 0;
+  el.trendBar.hidden = !hasQuotas;
+  if (hasQuotas) {
     el.content.appendChild(renderQuotaCards(snapshot.quotas, snapshot.history));
   } else {
     el.content.appendChild(renderDiagnosticCard(snapshot));
@@ -384,6 +397,89 @@ async function triggerTool(args) {
     setButtonsBusy(false);
   }
 }
+
+function setTrendRange(nextRange) {
+  state.trendRange = nextRange === "7d" ? "7d" : "24h";
+  el.range24hBtn.classList.toggle("is-active", state.trendRange === "24h");
+  el.range7dBtn.classList.toggle("is-active", state.trendRange === "7d");
+  if (state.snapshot) {
+    renderSnapshot(state.snapshot);
+  }
+}
+
+function downloadExportFile(filename, mimeType, textContent) {
+  const blob = new Blob([textContent], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportQuotaData(format) {
+  const snap = state.snapshot;
+  if (!snap) return;
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  if (format === "json") {
+    downloadExportFile(
+      `long-tigravity-quota-${stamp}.json`,
+      "application/json;charset=utf-8",
+      `${JSON.stringify({ range: state.trendRange, snapshot: snap }, null, 2)}\n`,
+    );
+    return;
+  }
+
+  const rows = ["type,bucket_id,group,window,timestamp,remaining_percent,burn_rate_per_hour,eta_text,reset_at"];
+  const escapeCsv = (val) => {
+    const s = val === null || val === undefined ? "" : String(val);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const rangeBuckets = snap.history?.ranges?.[state.trendRange] || snap.history?.buckets || {};
+  for (const q of Array.isArray(snap.quotas) ? snap.quotas : []) {
+    const trend = q.id ? rangeBuckets[q.id] : null;
+    rows.push(
+      [
+        "current",
+        q.id || "",
+        q.group || "",
+        q.window || q.bucketName || "",
+        snap.checkedAt || new Date().toISOString(),
+        q.remainingPercent ?? "",
+        trend?.burnRatePerHour ?? "",
+        trend?.etaText ?? "",
+        q.resetAt || "",
+      ]
+        .map(escapeCsv)
+        .join(","),
+    );
+    for (const pt of Array.isArray(trend?.points) ? trend.points : []) {
+      rows.push(
+        [
+          `history_${state.trendRange}`,
+          q.id || "",
+          q.group || "",
+          q.window || q.bucketName || "",
+          new Date(pt.ts).toISOString(),
+          pt.pct,
+          "",
+          "",
+          q.resetAt || "",
+        ]
+          .map(escapeCsv)
+          .join(","),
+      );
+    }
+  }
+  downloadExportFile(`long-tigravity-quota-${state.trendRange}-${stamp}.csv`, "text/csv;charset=utf-8", `${rows.join("\n")}\n`);
+}
+
+el.range24hBtn.addEventListener("click", () => setTrendRange("24h"));
+el.range7dBtn.addEventListener("click", () => setTrendRange("7d"));
+el.exportJsonBtn.addEventListener("click", () => exportQuotaData("json"));
+el.exportCsvBtn.addEventListener("click", () => exportQuotaData("csv"));
 
 el.refreshBtn.addEventListener("click", () => {
   void triggerTool({ forceRefresh: true, preview: false });

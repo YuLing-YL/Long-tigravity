@@ -14,7 +14,7 @@ Antigravity Host (macOS / Windows)
   │           ├── read/write $PLUGIN_DATA/history.json   (历史采样 + 耗尽估算)
   │           └── spawn detached ──▶ OS Native HUD ─────────┘
   │
-  └── Native Floating HUD (Shared dist/hud.html + WebP sprites)
+  └── Native Floating HUD (Shared dist/hud.html + quota-fetcher.cjs + WebP sprites)
         ├── macOS: Swift (src/hud/mac/QuotaHud.swift -> dist/quota-hud)
         │     ├── NSPanel + WKWebView + NSMenu + osascript alerts
         │     └── window.webkit.messageHandlers.hud bridge

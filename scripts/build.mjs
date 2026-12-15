@@ -124,28 +124,38 @@ async function loadPetSpritesDataUris() {
 
   const sprites = {};
   let format = useWebp ? "webp" : "png";
-  for (const key of PET_SPRITE_KEYS) {
-    const filePath = path.join(petDir, `${key}.png`);
-    if (useWebp) {
-      try {
-        const webpBuf = await encodeWebpBuffer(ffmpegBin, filePath);
-        sprites[key] = `data:image/webp;base64,${webpBuf.toString("base64")}`;
-        continue;
-      } catch {
-        format = "png";
+  const concurrency = Math.min(6, PET_SPRITE_KEYS.length);
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < PET_SPRITE_KEYS.length) {
+      const idx = cursor++;
+      const key = PET_SPRITE_KEYS[idx];
+      const filePath = path.join(petDir, `${key}.png`);
+      if (useWebp) {
+        try {
+          const webpBuf = await encodeWebpBuffer(ffmpegBin, filePath);
+          sprites[key] = `data:image/webp;base64,${webpBuf.toString("base64")}`;
+          continue;
+        } catch {
+          format = "png";
+        }
       }
+      const buf = await fs.readFile(filePath);
+      sprites[key] = `data:image/png;base64,${buf.toString("base64")}`;
     }
-    const buf = await fs.readFile(filePath);
-    sprites[key] = `data:image/png;base64,${buf.toString("base64")}`;
   }
+
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
   return { sprites, format };
 }
 
 async function main() {
   await fs.mkdir(distDir, { recursive: true });
 
-  // 1. Bundle the MCP stdio server and non-blocking lifecycle activity hook
+  // 1. Bundle the MCP stdio server, lightweight quota fetcher, and non-blocking lifecycle activity hook
   const serverOut = path.join(distDir, "server.cjs");
+  const fetcherOut = path.join(distDir, "quota-fetcher.cjs");
   const hookOut = path.join(distDir, "activity-hook.cjs");
   await Promise.all([
     build({
@@ -155,6 +165,16 @@ async function main() {
       format: "cjs",
       target: "node20",
       outfile: serverOut,
+      sourcemap: false,
+      logLevel: "warning",
+    }),
+    build({
+      entryPoints: [path.join(rootDir, "src", "quota-fetcher.mjs")],
+      bundle: true,
+      platform: "node",
+      format: "cjs",
+      target: "node20",
+      outfile: fetcherOut,
       sourcemap: false,
       logLevel: "warning",
     }),
@@ -204,16 +224,28 @@ async function main() {
   const htmlOut = path.join(distDir, "app.html");
   await fs.writeFile(htmlOut, finalHtml, "utf8");
 
-  // 3. Build self-contained transparent floating HUD HTML with embedded WebP/PNG sprites
-  const [hudTemplate, hudCss] = await Promise.all([
+  // 3. Build self-contained transparent floating HUD HTML with embedded hud-core + WebP/PNG sprites
+  const [hudTemplate, hudCss, hudCoreBuild] = await Promise.all([
     fs.readFile(path.join(rootDir, "src", "hud", "hud.html"), "utf8"),
     fs.readFile(path.join(rootDir, "src", "hud", "hud.css"), "utf8"),
+    build({
+      entryPoints: [path.join(rootDir, "src", "hud", "hud-core.mjs")],
+      bundle: true,
+      platform: "browser",
+      format: "iife",
+      target: "es2020",
+      write: false,
+      minify: false,
+      logLevel: "warning",
+    }),
   ]);
   const safeHudCss = hudCss.replace(/<\/style/gi, "<\\/style");
+  const safeHudCoreJs = hudCoreBuild.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
   const safeSpritesJson = JSON.stringify(spritePayload.sprites).replace(/<\/script/gi, "<\\/script");
   const finalHudHtml = hudTemplate
     .replace("/*__INLINE_HUD_CSS__*/", () => safeHudCss)
-    .replace("/*__INLINE_PET_SPRITES__*/", () => safeSpritesJson);
+    .replace("/*__INLINE_PET_SPRITES__*/", () => safeSpritesJson)
+    .replace("/*__INLINE_HUD_CORE__*/", () => safeHudCoreJs);
   const hudHtmlOut = path.join(distDir, "hud.html");
   await fs.writeFile(hudHtmlOut, finalHudHtml, "utf8");
 
@@ -297,8 +329,9 @@ async function main() {
     console.log(`Notice: Native floating HUD is only built on macOS/Windows (current: ${process.platform}).`);
   }
 
-  const [serverStat, hookStat, htmlStat, hudHtmlStat] = await Promise.all([
+  const [serverStat, fetcherStat, hookStat, htmlStat, hudHtmlStat] = await Promise.all([
     fs.stat(serverOut),
+    fs.stat(fetcherOut),
     fs.stat(hookOut),
     fs.stat(htmlOut),
     fs.stat(hudHtmlOut),
@@ -309,6 +342,7 @@ async function main() {
   }
 
   console.log(`Built ${path.relative(rootDir, serverOut)} (${(serverStat.size / 1024).toFixed(1)} KiB)`);
+  console.log(`Built ${path.relative(rootDir, fetcherOut)} (${(fetcherStat.size / 1024).toFixed(1)} KiB)`);
   console.log(`Built ${path.relative(rootDir, hookOut)} (${(hookStat.size / 1024).toFixed(1)} KiB)`);
   console.log(`Built ${path.relative(rootDir, htmlOut)} (${(htmlStat.size / 1024).toFixed(1)} KiB)`);
   console.log(

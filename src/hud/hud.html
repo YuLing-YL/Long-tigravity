@@ -63,14 +63,13 @@
     window.__PET_SPRITES = /*__INLINE_PET_SPRITES__*/;
   </script>
   <script>
+/*__INLINE_HUD_CORE__*/
+  </script>
+  <script>
     (function () {
+      const CORE = window.__HUD_CORE;
       const CIRCUMFERENCE = 2 * Math.PI * 9.5;
-      const SLOT_DEFAULTS = [
-        { key: "g5h", label: "G 5h" },
-        { key: "gw", label: "G 周" },
-        { key: "c5h", label: "C 5h" },
-        { key: "cw", label: "C 周" },
-      ];
+      const SLOT_DEFAULTS = CORE.SLOT_DEFAULTS;
 
       const sprites = window.__PET_SPRITES || {};
       Object.values(sprites).forEach((src) => {
@@ -101,9 +100,16 @@
         demoWeak: false,
         demoDead: false,
         demoDeadResetAt: null,
+        lowThreshold: CORE.DEFAULT_LOW_THRESHOLD,
         isQuotaWeak: false,
         isQuotaDead: false,
         deadResetAt: null,
+        hasValidSnapshot: false,
+        isStale: false,
+        lastGoodCheckedAt: null,
+        lastGoodCredits: null,
+        lastErrorMessage: "",
+        alertFlags: [false, false, false, false],
         hasReceivedFirstSnapshot: false,
         domHoveredSlot: null,
         hostHoveredSlot: null,
@@ -136,24 +142,8 @@
         return null;
       }
 
-      function pad2(n) {
-        return String(Math.max(0, Math.floor(n))).padStart(2, "0");
-      }
-
       function formatDeadCountdown(resetAt) {
-        if (!resetAt) return "等待额度重置";
-        const target = new Date(resetAt);
-        if (Number.isNaN(target.getTime())) return "等待额度重置";
-        const diffSec = Math.floor((target.getTime() - Date.now()) / 1000);
-        if (diffSec <= 0) return "即将重置";
-        const days = Math.floor(diffSec / 86400);
-        const hours = Math.floor((diffSec % 86400) / 3600);
-        const mins = Math.floor((diffSec % 3600) / 60);
-        const secs = diffSec % 60;
-        if (days > 0) return `${days}d${pad2(hours)}h${pad2(mins)}m${pad2(secs)}s 后重置`;
-        if (hours > 0) return `${hours}h${pad2(mins)}m${pad2(secs)}s 后重置`;
-        if (mins > 0) return `${mins}m${pad2(secs)}s 后重置`;
-        return `${secs}s 后重置`;
+        return CORE.formatDeadCountdown(resetAt);
       }
 
       let deadCountdownTimer = null;
@@ -1077,50 +1067,8 @@
         PetAnimator.setWantWorking(wantWorking);
       }
 
-      function formatCompactReset(resetAt, pct) {
-        if (!resetAt) {
-          return pct === 100 ? "满额" : "重置未知";
-        }
-        const target = new Date(resetAt);
-        if (Number.isNaN(target.getTime())) return String(resetAt);
-        const diffMs = target.getTime() - Date.now();
-        if (diffMs <= 0) return "即将重置";
-        const mins = Math.floor(diffMs / 60000);
-        const days = Math.floor(mins / (24 * 60));
-        const hours = Math.floor((mins % (24 * 60)) / 60);
-        const remMins = mins % 60;
-        if (days > 0) return `${days}d${hours}h`;
-        if (hours > 0) return `${hours}h${remMins}m`;
-        return `${remMins}m`;
-      }
-
-      function mapBucketsToFourGauges(quotas) {
-        const list = Array.isArray(quotas) ? quotas : [];
-        const pick = (idMatch, groupRegex, windowRegex) =>
-          list.find((q) => q.id === idMatch) ||
-          list.find(
-            (q) =>
-              groupRegex.test(String(q.group || "")) &&
-              windowRegex.test(String(q.window || q.bucketName || "")),
-          ) ||
-          null;
-
-        const mapped = [
-          { ...SLOT_DEFAULTS[0], item: pick("gemini-5h", /gemini/i, /5h|five\s*hour/i) },
-          { ...SLOT_DEFAULTS[1], item: pick("gemini-weekly", /gemini/i, /week/i) },
-          { ...SLOT_DEFAULTS[2], item: pick("3p-5h", /claude|gpt|partner|3p/i, /5h|five\s*hour/i) },
-          { ...SLOT_DEFAULTS[3], item: pick("3p-weekly", /claude|gpt|partner|3p/i, /week/i) },
-        ];
-
-        if (mapped.every((s) => !s.item) && list.length > 0) {
-          for (let i = 0; i < 4 && i < list.length; i += 1) {
-            mapped[i].item = list[i];
-          }
-        }
-        return mapped;
-      }
-
       function renderGauges() {
+        gaugesEl.classList.toggle("is-stale", Boolean(uiState.isStale));
         uiState.slots.forEach((slot, idx) => {
           const el = gaugeEls[idx];
           if (!el) return;
@@ -1138,7 +1086,7 @@
 
           const offset = CIRCUMFERENCE * (1 - pct / 100);
           arc.style.strokeDashoffset = offset.toFixed(2);
-          el.classList.toggle("is-alert", pct <= 15);
+          el.classList.toggle("is-alert", Boolean(uiState.alertFlags[idx]));
         });
       }
 
@@ -1152,12 +1100,12 @@
           const slot = uiState.slots[activeSlot];
           if (slot) {
             tooltipEl.hidden = false;
-            if (slot.item && typeof slot.item.remainingPercent === "number") {
-              const resetTxt = formatCompactReset(slot.item.resetAt, slot.item.remainingPercent);
-              tooltipEl.textContent = `${slot.label} · ${slot.item.remainingPercent}% · ${resetTxt}`;
-            } else {
-              tooltipEl.textContent = `${slot.label} · 暂无数据`;
-            }
+            tooltipEl.textContent = CORE.formatGaugeTooltip(slot, {
+              isStale: uiState.isStale,
+              lastGoodCheckedAt: uiState.lastGoodCheckedAt,
+              lastErrorMessage: uiState.lastErrorMessage,
+              credits: uiState.lastGoodCredits || uiState.snapshot?.credits || null,
+            });
             reportSize();
             return;
           }
@@ -1170,7 +1118,7 @@
           return;
         }
 
-        if (uiState.snapshot && uiState.snapshot.status !== "ok" && !uiState.snapshot.isDemo) {
+        if (!uiState.hasValidSnapshot && uiState.snapshot && uiState.snapshot.status !== "ok" && !uiState.snapshot.isDemo) {
           tooltipEl.hidden = false;
           tooltipEl.textContent =
             uiState.snapshot.status === "auth_required" ? "请登录 agy" : "查询异常 · 右键刷新";
@@ -1182,28 +1130,34 @@
         reportSize();
       }
 
-      function renderSnapshot(snap) {
-        uiState.snapshot = snap;
-        uiState.slots = mapBucketsToFourGauges(snap?.quotas);
+      function applyEvaluatedState(merged, allowDeadTransition) {
         const prevWeak = isEffectiveWeak();
         const prevDead = isEffectiveDead();
-        const gwItem = uiState.slots[1]?.item;
-        const g5hItem = uiState.slots[0]?.item;
-        const gwZero = gwItem && typeof gwItem.remainingPercent === "number" && gwItem.remainingPercent <= 0;
-        const g5hZero = g5hItem && typeof g5hItem.remainingPercent === "number" && g5hItem.remainingPercent <= 0;
-        uiState.isQuotaDead = Boolean(gwZero || g5hZero);
-        uiState.deadResetAt = gwZero ? (gwItem.resetAt || null) : g5hZero ? (g5hItem.resetAt || null) : null;
-        uiState.isQuotaWeak = [uiState.slots[0], uiState.slots[1]].some(
-          (s) => s?.item && typeof s.item.remainingPercent === "number" && s.item.remainingPercent < 15,
-        );
-        const isFirst = !uiState.hasReceivedFirstSnapshot;
-        uiState.hasReceivedFirstSnapshot = true;
+        uiState.snapshot = merged.snapshot;
+        uiState.slots = merged.slots;
+        uiState.hasValidSnapshot = merged.hasValidSnapshot;
+        uiState.isStale = merged.isStale;
+        uiState.lastGoodCheckedAt = merged.lastGoodCheckedAt;
+        uiState.lastGoodCredits = merged.lastGoodCredits;
+        uiState.lastErrorMessage = merged.lastErrorMessage;
+        uiState.alertFlags = merged.alertFlags;
+        uiState.isQuotaWeak = merged.isQuotaWeak;
+        uiState.isQuotaDead = merged.isQuotaDead;
+        uiState.deadResetAt = merged.deadResetAt;
+
         renderGauges();
         syncDeadChrome();
         renderTooltip();
         if (prevWeak !== isEffectiveWeak() || prevDead !== isEffectiveDead()) {
-          PetAnimator.syncWeakVisuals({ prevDead, allowDeadTransition: !isFirst });
+          PetAnimator.syncWeakVisuals({ prevDead, allowDeadTransition });
         }
+      }
+
+      function renderSnapshot(snap) {
+        const isFirst = !uiState.hasReceivedFirstSnapshot;
+        uiState.hasReceivedFirstSnapshot = true;
+        const merged = CORE.mergeSnapshotWithFallback(uiState, snap, uiState.lowThreshold, SLOT_DEFAULTS);
+        applyEvaluatedState(merged, !isFirst);
       }
 
       function reportSize() {
@@ -1352,6 +1306,24 @@
         uiState.demoDead = Boolean(flag);
         uiState.demoDeadResetAt = uiState.demoDead ? Date.now() + 2 * 3600 * 1000 : null;
         PetAnimator.syncWeakVisuals({ prevDead, allowDeadTransition: true });
+      };
+
+      window.__setLowThreshold = function (val) {
+        uiState.lowThreshold = CORE.normalizeLowThreshold(val);
+        const evalState = CORE.evaluateQuotaVisualState(uiState.slots, uiState.lowThreshold);
+        applyEvaluatedState(
+          {
+            snapshot: uiState.snapshot,
+            slots: uiState.slots,
+            hasValidSnapshot: uiState.hasValidSnapshot,
+            isStale: uiState.isStale,
+            lastGoodCheckedAt: uiState.lastGoodCheckedAt,
+            lastGoodCredits: uiState.lastGoodCredits,
+            lastErrorMessage: uiState.lastErrorMessage,
+            ...evalState,
+          },
+          true,
+        );
       };
 
       window.__setPetDragging = function (dragging) {

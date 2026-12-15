@@ -73,9 +73,13 @@ export function resolveHudPaths(env = process.env, platform = process.platform) 
     hudHtml: env.QUOTA_HUD_HTML
       ? pathApi.resolve(env.QUOTA_HUD_HTML)
       : pathApi.resolve(baseDir, "hud.html"),
-    fetcher: process.argv[1]
-      ? pathApi.resolve(process.argv[1])
-      : pathApi.resolve(baseDir, "server.cjs"),
+    fetcher: env.QUOTA_FETCHER_BIN
+      ? pathApi.resolve(env.QUOTA_FETCHER_BIN)
+      : fsSync.existsSync(path.resolve(baseDir, "quota-fetcher.cjs"))
+        ? pathApi.resolve(baseDir, "quota-fetcher.cjs")
+        : process.argv[1]
+          ? pathApi.resolve(process.argv[1])
+          : pathApi.resolve(baseDir, "server.cjs"),
     pidFile,
     activityFile,
     stateFile,
@@ -207,138 +211,327 @@ async function isHudRunning(pidFile) {
   }
 }
 
-async function startFloatingHud({ persistDesired = true } = {}) {
-  const {
-    hudBin,
-    hudHtml,
-    fetcher,
-    pidFile,
-    activityFile,
-    stateFile,
-    refreshSec,
-    workingRefreshSec,
-    targetBundleId,
-    targetProcessName,
-  } = resolveHudPaths();
+const HUD_CHILD_ENV_EXACT = new Set([
+  "PATH",
+  "Path",
+  "PATHEXT",
+  "HOME",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+  "SystemRoot",
+  "WINDIR",
+  "COMSPEC",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+]);
 
-  syncLsConnectionToActivityFile(activityFile);
+const HUD_CHILD_ENV_PREFIXES = ["ANTIGRAVITY_", "QUOTA_", "LONG_TIGRAVITY_"];
+const HUD_CHILD_ENV_EXTRA = new Set(["AGY_BIN", "PLUGIN_DATA", "PLUGIN_ROOT"]);
 
-  const status = await isHudRunning(pidFile);
-  if (status.running) {
-    if (persistDesired) await writeDesiredHudState(stateFile, true);
-    return {
-      running: true,
-      alreadyRunning: true,
-      pid: status.pid,
-      mode: "active-app",
-      refreshSec,
-      workingRefreshSec,
-      htmlPath: hudHtml,
-      error: null,
-    };
+/**
+ * Filter child process environment variables to an explicit allowlist so unrelated host secrets do not leak into the HUD.
+ */
+export function buildHudChildEnv(env = process.env) {
+  const filtered = {};
+  for (const [key, value] of Object.entries(env || {})) {
+    if (value === undefined) continue;
+    if (
+      HUD_CHILD_ENV_EXACT.has(key) ||
+      HUD_CHILD_ENV_EXTRA.has(key) ||
+      HUD_CHILD_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))
+    ) {
+      filtered[key] = value;
+    }
   }
-
-  if (!fsSync.existsSync(hudBin)) {
-    const missingHint =
-      process.platform === "win32"
-        ? `未找到 Windows 悬浮窗可执行文件: ${hudBin}。请运行 install.ps1 下载预编译 quota-hud.exe，或安装 .NET 8 SDK 后运行 npm run build。`
-        : `未找到悬浮窗可执行文件: ${hudBin}，请先运行 npm run build。`;
-    return {
-      running: false,
-      alreadyRunning: false,
-      pid: null,
-      mode: "active-app",
-      refreshSec,
-      workingRefreshSec,
-      htmlPath: hudHtml,
-      error: missingHint,
-    };
-  }
-
-  if (persistDesired) await writeDesiredHudState(stateFile, true);
-  await fs.mkdir(path.dirname(pidFile), { recursive: true });
-  const child = spawn(
-    hudBin,
-    [
-      "--html",
-      hudHtml,
-      "--fetcher",
-      fetcher,
-      "--node",
-      path.resolve(process.execPath),
-      "--pid-file",
-      pidFile,
-      "--activity-file",
-      activityFile,
-      "--state-file",
-      stateFile,
-      "--refresh-sec",
-      String(refreshSec),
-      "--working-refresh-sec",
-      String(workingRefreshSec),
-      "--target-bundle-id",
-      targetBundleId,
-      "--target-process-name",
-      targetProcessName,
-    ],
-    {
-      detached: true,
-      stdio: "ignore",
-      windowsHide: true,
-      env: process.env,
-    },
-  );
-  child.unref();
-
-  await new Promise((resolve) => setTimeout(resolve, 250));
-  if (child.exitCode !== null) {
-    return {
-      running: false,
-      alreadyRunning: false,
-      pid: null,
-      mode: "active-app",
-      refreshSec,
-      workingRefreshSec,
-      htmlPath: hudHtml,
-      error: `悬浮窗启动后立即退出（exitCode=${child.exitCode}）。`,
-    };
-  }
-
-  return {
-    running: true,
-    alreadyRunning: false,
-    pid: child.pid ?? null,
-    mode: "active-app",
-    refreshSec,
-    workingRefreshSec,
-    htmlPath: hudHtml,
-    error: null,
-  };
+  return filtered;
 }
 
-async function stopFloatingHud() {
-  const { hudHtml, pidFile, stateFile, refreshSec, workingRefreshSec } = resolveHudPaths();
+const pendingHudStarts = new Map();
+
+async function withStartLock(lockPath, fn) {
+  await fs.mkdir(path.dirname(lockPath), { recursive: true });
+  const deadline = Date.now() + 2500;
+  let handle = null;
+  while (Date.now() <= deadline) {
+    try {
+      handle = await fs.open(lockPath, "wx");
+      break;
+    } catch (err) {
+      if (err?.code === "EEXIST") {
+        try {
+          const st = await fs.stat(lockPath);
+          if (Date.now() - st.mtimeMs > 10_000) {
+            await fs.unlink(lockPath);
+            continue;
+          }
+        } catch {
+          // Lock vanished; retry
+        }
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      } else {
+        break;
+      }
+    }
+  }
+
+  try {
+    return await fn();
+  } finally {
+    if (handle) {
+      try {
+        await handle.close();
+      } catch {
+        // Ignore close failure
+      }
+      try {
+        await fs.unlink(lockPath);
+      } catch {
+        // Ignore unlink failure
+      }
+    }
+  }
+}
+
+export async function startFloatingHud({
+  persistDesired = true,
+  env = process.env,
+  platform = process.platform,
+} = {}) {
+  const paths = resolveHudPaths(env, platform);
+  const lockKey = paths.pidFile;
+  if (pendingHudStarts.has(lockKey)) {
+    return pendingHudStarts.get(lockKey);
+  }
+
+  const startPromise = (async () => {
+    const {
+      hudBin,
+      hudHtml,
+      fetcher,
+      pidFile,
+      activityFile,
+      stateFile,
+      refreshSec,
+      workingRefreshSec,
+      targetBundleId,
+      targetProcessName,
+    } = paths;
+
+    syncLsConnectionToActivityFile(activityFile);
+
+    return withStartLock(`${pidFile}.start.lock`, async () => {
+      const status = await isHudRunning(pidFile);
+      if (status.running) {
+        if (persistDesired) await writeDesiredHudState(stateFile, true);
+        return {
+          running: true,
+          alreadyRunning: true,
+          pid: status.pid,
+          mode: "active-app",
+          refreshSec,
+          workingRefreshSec,
+          htmlPath: hudHtml,
+          error: null,
+        };
+      }
+
+      if (!fsSync.existsSync(hudBin)) {
+        const missingHint =
+          platform === "win32"
+            ? `未找到 Windows 悬浮窗可执行文件: ${hudBin}。请运行 install.ps1 下载预编译 quota-hud.exe，或安装 .NET 8 SDK 后运行 npm run build。`
+            : `未找到悬浮窗可执行文件: ${hudBin}，请先运行 npm run build。`;
+        return {
+          running: false,
+          alreadyRunning: false,
+          pid: null,
+          mode: "active-app",
+          refreshSec,
+          workingRefreshSec,
+          htmlPath: hudHtml,
+          error: missingHint,
+        };
+      }
+
+      if (persistDesired) await writeDesiredHudState(stateFile, true);
+      await fs.mkdir(path.dirname(pidFile), { recursive: true });
+
+      let spawnError = null;
+      let exitedCode = null;
+      let child;
+      try {
+        child = spawn(
+          hudBin,
+          [
+            "--html",
+            hudHtml,
+            "--fetcher",
+            fetcher,
+            "--node",
+            path.resolve(process.execPath),
+            "--pid-file",
+            pidFile,
+            "--activity-file",
+            activityFile,
+            "--state-file",
+            stateFile,
+            "--refresh-sec",
+            String(refreshSec),
+            "--working-refresh-sec",
+            String(workingRefreshSec),
+            "--target-bundle-id",
+            targetBundleId,
+            "--target-process-name",
+            targetProcessName,
+          ],
+          {
+            detached: true,
+            stdio: "ignore",
+            windowsHide: true,
+            env: buildHudChildEnv(env),
+          },
+        );
+      } catch (err) {
+        return {
+          running: false,
+          alreadyRunning: false,
+          pid: null,
+          mode: "active-app",
+          refreshSec,
+          workingRefreshSec,
+          htmlPath: hudHtml,
+          error: `启动悬浮窗失败: ${err?.message || String(err)}`,
+        };
+      }
+
+      child.on("error", (err) => {
+        spawnError = err;
+      });
+      child.on("exit", (code) => {
+        exitedCode = code;
+      });
+      child.unref();
+
+      const startMs = Date.now();
+      while (Date.now() - startMs < 900) {
+        if (spawnError) {
+          return {
+            running: false,
+            alreadyRunning: false,
+            pid: null,
+            mode: "active-app",
+            refreshSec,
+            workingRefreshSec,
+            htmlPath: hudHtml,
+            error: `悬浮窗启动失败: ${spawnError.message || String(spawnError)}`,
+          };
+        }
+        if (exitedCode !== null || child.exitCode !== null) {
+          const code = exitedCode ?? child.exitCode;
+          return {
+            running: false,
+            alreadyRunning: false,
+            pid: null,
+            mode: "active-app",
+            refreshSec,
+            workingRefreshSec,
+            htmlPath: hudHtml,
+            error: `悬浮窗启动后立即退出（exitCode=${code}）。`,
+          };
+        }
+        if (Date.now() - startMs >= 200) {
+          const live = await isHudRunning(pidFile);
+          if (live.running && live.pid) {
+            return {
+              running: true,
+              alreadyRunning: false,
+              pid: live.pid,
+              mode: "active-app",
+              refreshSec,
+              workingRefreshSec,
+              htmlPath: hudHtml,
+              error: null,
+            };
+          }
+        }
+        if (Date.now() - startMs >= 450 && child.pid) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+
+      return {
+        running: true,
+        alreadyRunning: false,
+        pid: child.pid ?? null,
+        mode: "active-app",
+        refreshSec,
+        workingRefreshSec,
+        htmlPath: hudHtml,
+        error: null,
+      };
+    });
+  })();
+
+  pendingHudStarts.set(lockKey, startPromise);
+  try {
+    return await startPromise;
+  } finally {
+    pendingHudStarts.delete(lockKey);
+  }
+}
+
+export async function stopFloatingHud({ env = process.env, platform = process.platform } = {}) {
+  const { hudHtml, pidFile, stateFile, refreshSec, workingRefreshSec } = resolveHudPaths(env, platform);
   await writeDesiredHudState(stateFile, false);
   const status = await isHudRunning(pidFile);
   if (status.running && status.pid) {
     let killed = false;
     try {
-      process.kill(status.pid, process.platform === "win32" ? undefined : "SIGTERM");
+      process.kill(status.pid, platform === "win32" ? undefined : "SIGTERM");
       killed = true;
     } catch {
       killed = false;
     }
-    if (!killed && process.platform === "win32") {
+    if (!killed && platform === "win32") {
       try {
         await execFileAsync("taskkill", ["/PID", String(status.pid), "/T", "/F"], {
           timeout: 2500,
           windowsHide: true,
         });
       } catch {
-        // Ignore termination failures
+        // Check actual process state below before unlinking pidFile
       }
     }
+
+    let stillRunning = true;
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const check = await isHudRunning(pidFile);
+      if (!check.running) {
+        stillRunning = false;
+        break;
+      }
+    }
+
+    if (stillRunning) {
+      return {
+        running: true,
+        alreadyRunning: true,
+        pid: status.pid,
+        mode: "active-app",
+        refreshSec,
+        workingRefreshSec,
+        htmlPath: hudHtml,
+        error: "无法终止旧悬浮窗进程，保留 hud.pid 以便重试。",
+      };
+    }
   }
+
   try {
     await fs.unlink(pidFile);
   } catch {

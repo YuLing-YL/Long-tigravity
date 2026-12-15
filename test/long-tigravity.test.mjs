@@ -19,7 +19,17 @@ import {
   getDemoSnapshot,
   parseQuotaPayload,
 } from "../src/quota-provider.mjs";
-import { resolveHudPaths } from "../src/server.mjs";
+import {
+  evaluateQuotaVisualState,
+  formatGaugeTooltip,
+  mergeSnapshotWithFallback,
+} from "../src/hud/hud-core.mjs";
+import {
+  buildHudChildEnv,
+  resolveHudPaths,
+  startFloatingHud,
+  stopFloatingHud,
+} from "../src/server.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -82,7 +92,7 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.ok(Array.isArray(activityHook.Stop) && activityHook.Stop.length === 1);
 
   const hudBinName = process.platform === "win32" ? "quota-hud.exe" : "quota-hud";
-  for (const artifact of ["server.cjs", "activity-hook.cjs", "app.html", "hud.html", hudBinName]) {
+  for (const artifact of ["server.cjs", "quota-fetcher.cjs", "activity-hook.cjs", "app.html", "hud.html", hudBinName]) {
     assert.ok(fs.existsSync(path.join(pluginDir, "dist", artifact)), `Missing dist/${artifact}`);
   }
   if (process.platform !== "win32") {
@@ -158,6 +168,8 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.match(hudHtml, /__setDemoWorking/);
   assert.match(hudHtml, /__setDemoWeak/);
   assert.match(hudHtml, /__setDemoDead/);
+  assert.match(hudHtml, /__setLowThreshold/);
+  assert.match(hudHtml, /mergeSnapshotWithFallback/);
   assert.match(hudHtml, /idle_dance_1/);
   assert.match(hudHtml, /idle_zen/);
   assert.match(hudHtml, /idle_arms/);
@@ -286,10 +298,28 @@ test("history-store records samples with deduplication and estimates burn rate &
     assert.equal(summary.buckets["gemini-5h"].points.length, 2);
     assert.equal(summary.buckets["gemini-5h"].burnRatePerHour, 19.67);
     assert.match(summary.buckets["gemini-5h"].etaText, /后耗尽/);
+    assert.ok(summary.ranges?.["24h"]?.["gemini-5h"]);
+    assert.ok(summary.ranges?.["7d"]?.["gemini-5h"]);
 
     const demoHist = getDemoHistory(fakeNow);
     assert.ok(demoHist.buckets["3p-5h"].etaText);
+    assert.ok(demoHist.ranges?.["7d"]?.["3p-5h"]);
     assert.ok(analyzeQuotaHistory([], []).sampleCount === 0);
+
+    // Post-reset continuous drop anchors after reset jump (100 -> 50 -> 80 -> 60 anchors at 80, rate = 40%/h)
+    const resetAnalysis = analyzeQuotaHistory(
+      [
+        { ts: fakeNow - 90 * 60_000, buckets: { "gemini-5h": { pct: 100 } } },
+        { ts: fakeNow - 60 * 60_000, buckets: { "gemini-5h": { pct: 50 } } },
+        { ts: fakeNow - 30 * 60_000, buckets: { "gemini-5h": { pct: 80 } } },
+        { ts: fakeNow, buckets: { "gemini-5h": { pct: 60 } } },
+      ],
+      [{ id: "gemini-5h", remainingPercent: 60, resetAt: new Date(fakeNow + 45 * 60_000).toISOString() }],
+      fakeNow,
+    );
+    assert.equal(resetAnalysis.buckets["gemini-5h"].burnRatePerHour, 40);
+    assert.equal(resetAnalysis.buckets["gemini-5h"].willExhaustBeforeReset, false);
+    assert.equal(resetAnalysis.buckets["gemini-5h"].etaText, "重置前不会耗尽");
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
@@ -581,6 +611,101 @@ test("Windows cross-platform helpers resolve agy.cmd and .exe HUD paths accurate
       "darwin",
     );
     assert.equal(macPaths.hudBin, "/tmp/long-tigravity/dist/quota-hud");
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("hud-core unifies <= threshold semantics, preserves stale snapshots, and formats credits tooltip", () => {
+  const okSnap = {
+    status: "ok",
+    checkedAt: "2026-12-15T10:30:00.000Z",
+    credits: { remaining: 120, total: 500 },
+    quotas: [
+      { id: "gemini-5h", group: "Gemini", window: "5h", remainingPercent: 15, resetAt: "2026-12-15T14:00:00.000Z" },
+      { id: "gemini-weekly", group: "Gemini", window: "Weekly", remainingPercent: 80, resetAt: "2026-12-20T00:00:00.000Z" },
+      { id: "3p-5h", group: "Claude", window: "5h", remainingPercent: 50, resetAt: "2026-12-15T14:00:00.000Z" },
+      { id: "3p-weekly", group: "Claude", window: "Weekly", remainingPercent: 90, resetAt: "2026-12-20T00:00:00.000Z" },
+    ],
+  };
+
+  // At default 15%, exactly 15% triggers BOTH ring alert and pet weak state consistently
+  const state15 = mergeSnapshotWithFallback(null, okSnap, 15);
+  assert.equal(state15.hasValidSnapshot, true);
+  assert.equal(state15.isStale, false);
+  assert.deepEqual(state15.alertFlags, [true, false, false, false]);
+  assert.equal(state15.isQuotaWeak, true);
+  assert.equal(state15.isQuotaDead, false);
+
+  // Lowering threshold to 10% clears both alert and weak state at 15%
+  const state10 = evaluateQuotaVisualState(state15.slots, 10);
+  assert.deepEqual(state10.alertFlags, [false, false, false, false]);
+  assert.equal(state10.isQuotaWeak, false);
+
+  // Refresh error preserves last valid rings, credits, and weak/dead state instead of clearing
+  const staleAfterErr = mergeSnapshotWithFallback(state15, { status: "error", quotas: [], message: "network timeout" }, 15);
+  assert.equal(staleAfterErr.hasValidSnapshot, true);
+  assert.equal(staleAfterErr.isStale, true);
+  assert.equal(staleAfterErr.isQuotaWeak, true);
+  assert.equal(staleAfterErr.slots[0].item.remainingPercent, 15);
+  const tip = formatGaugeTooltip(staleAfterErr.slots[0], {
+    isStale: staleAfterErr.isStale,
+    lastGoodCheckedAt: staleAfterErr.lastGoodCheckedAt,
+    lastErrorMessage: staleAfterErr.lastErrorMessage,
+    credits: staleAfterErr.lastGoodCredits,
+    nowMs: Date.parse("2026-12-15T10:35:00.000Z"),
+  });
+  assert.match(tip, /G 5h · 15%/);
+  assert.match(tip, /Credits 120\/500/);
+  assert.match(tip, /查询失败/);
+
+  // 0% dead state prioritizes weekly reset over 5h reset
+  const deadSnap = {
+    status: "ok",
+    quotas: [
+      { id: "gemini-5h", remainingPercent: 0, resetAt: "2026-12-15T12:00:00.000Z" },
+      { id: "gemini-weekly", remainingPercent: 0, resetAt: "2026-12-20T00:00:00.000Z" },
+    ],
+  };
+  const deadState = mergeSnapshotWithFallback(null, deadSnap, 15);
+  assert.equal(deadState.isQuotaDead, true);
+  assert.equal(deadState.deadResetAt, "2026-12-20T00:00:00.000Z");
+});
+
+test("server.mjs filters HUD env allowlist and handles non-executable HUD binary safely", async () => {
+  const filtered = buildHudChildEnv({
+    PATH: "/usr/bin",
+    HOME: "/tmp/home",
+    ANTIGRAVITY_CSRF_TOKEN: "tok",
+    QUOTA_HUD_REFRESH_SEC: "300",
+    AWS_SECRET_ACCESS_KEY: "should-not-leak",
+    OPENAI_API_KEY: "should-not-leak",
+  });
+  assert.equal(filtered.PATH, "/usr/bin");
+  assert.equal(filtered.ANTIGRAVITY_CSRF_TOKEN, "tok");
+  assert.equal(filtered.QUOTA_HUD_REFRESH_SEC, "300");
+  assert.equal(filtered.AWS_SECRET_ACCESS_KEY, undefined);
+  assert.equal(filtered.OPENAI_API_KEY, undefined);
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "lt-hud-proc-"));
+  const badBin = path.join(tempDir, process.platform === "win32" ? "quota-hud.exe" : "quota-hud");
+  fs.writeFileSync(badBin, "not-an-executable");
+  if (process.platform !== "win32") {
+    fs.chmodSync(badBin, 0o644);
+  }
+  const env = {
+    PLUGIN_DATA: tempDir,
+    QUOTA_HUD_BIN: badBin,
+    QUOTA_HUD_PID_FILE: path.join(tempDir, "hud.pid"),
+    QUOTA_HUD_STATE_FILE: path.join(tempDir, "hud-state.json"),
+    QUOTA_HUD_ACTIVITY_FILE: path.join(tempDir, "activity.json"),
+  };
+  try {
+    const res = await startFloatingHud({ persistDesired: false, env });
+    assert.equal(res.running, false);
+    assert.ok(res.error && res.error.length > 0);
+    const stopRes = await stopFloatingHud({ env });
+    assert.equal(stopRes.running, false);
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }

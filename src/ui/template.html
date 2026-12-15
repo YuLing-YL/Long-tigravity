@@ -42,6 +42,18 @@
 
     <div id="qm-notice" class="qm-notice" hidden></div>
 
+    <div id="qm-trend-bar" class="qm-trend-bar" hidden>
+      <div class="qm-seg-group" role="group" aria-label="趋势时间范围">
+        <span class="qm-trend-label">趋势</span>
+        <button id="qm-range-24h" type="button" class="qm-seg-btn is-active" data-range="24h">24h</button>
+        <button id="qm-range-7d" type="button" class="qm-seg-btn" data-range="7d">7d</button>
+      </div>
+      <div class="qm-export-group">
+        <button id="qm-export-json" type="button" class="qm-btn qm-btn--ghost qm-btn--xs">导出 JSON</button>
+        <button id="qm-export-csv" type="button" class="qm-btn qm-btn--ghost qm-btn--xs">导出 CSV</button>
+      </div>
+    </div>
+
     <main id="qm-content" class="qm-content">
       <div class="qm-loading">正在等待额度数据...</div>
     </main>

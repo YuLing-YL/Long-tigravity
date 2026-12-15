@@ -457,6 +457,11 @@ body {
   display: none;
 }
 
+.hud-gauges.is-stale {
+  opacity: 0.72;
+  transition: opacity 0.2s ease;
+}
+
 .hud-gauge {
   position: relative;
   width: var(--hud-ring-size);
@@ -516,7 +521,7 @@ body {
 
 /* 鼠标划到圆环上自动浮现的具体百分比+重置详情胶囊 */
 .hud-tooltip {
-  max-width: calc(140px * var(--hud-scale));
+  max-width: calc(210px * var(--hud-scale));
   margin-top: 2px;
   padding: 3px 8px;
   border-radius: 999px;

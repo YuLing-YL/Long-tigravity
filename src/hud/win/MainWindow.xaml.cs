@@ -28,6 +28,7 @@ internal sealed class HudPrefs
     public bool Paused { get; set; }
     public bool Alerts { get; set; } = true;
     public bool Pinned { get; set; }
+    public int LowThreshold { get; set; } = 15;
 }
 
 public partial class MainWindow : Window
@@ -46,6 +47,7 @@ public partial class MainWindow : Window
     private readonly string _prefsPath;
     private readonly HudPrefs _prefs;
     private readonly HashSet<string> _alertedLowBuckets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double> _lastBucketPercents = new(StringComparer.Ordinal);
 
     private readonly DispatcherTimer _refreshTimer;
     private readonly DispatcherTimer _activityTimer;
@@ -62,6 +64,9 @@ public partial class MainWindow : Window
     private bool _isPaused;
     private bool _notificationsEnabled = true;
     private double _hudScale = 1.0;
+    private int _lowThreshold = 15;
+    private string _lastQuotaStatus = "init";
+    private string _lastQuotaSummary = "暂无";
 
     private bool _isFetching;
     private bool _isPollingActivity;
@@ -138,6 +143,10 @@ public partial class MainWindow : Window
         _isPaused = _prefs.Paused;
         _notificationsEnabled = _prefs.Alerts;
         _isPinned = _prefs.Pinned;
+        if (_prefs.LowThreshold == 10 || _prefs.LowThreshold == 15 || _prefs.LowThreshold == 20)
+        {
+            _lowThreshold = _prefs.LowThreshold;
+        }
 
         InitializeComponent();
 
@@ -148,6 +157,7 @@ public partial class MainWindow : Window
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         Closed += OnClosed;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         _refreshTimer.Tick += (_, _) => CheckScheduledRefresh();
@@ -170,19 +180,80 @@ public partial class MainWindow : Window
 
     private void ApplyInitialPosition()
     {
-        var workArea = SystemParameters.WorkArea;
         if (_prefs.OriginX.HasValue && _prefs.OriginY.HasValue)
         {
-            double x = Math.Clamp(_prefs.OriginX.Value, workArea.Left - Width + 32, workArea.Right - 32);
-            double y = Math.Clamp(_prefs.OriginY.Value, workArea.Top - Height + 32, workArea.Bottom - 32);
-            Left = x;
-            Top = y;
+            var clamped = ClampOriginToVisibleScreens(_prefs.OriginX.Value, _prefs.OriginY.Value, Width, Height);
+            Left = clamped.X;
+            Top = clamped.Y;
         }
         else
         {
+            var workArea = SystemParameters.WorkArea;
             Left = workArea.Right - Width - 20;
             Top = workArea.Top + 56;
         }
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            var clamped = ClampOriginToVisibleScreens(Left, Top, Width, Height);
+            Left = clamped.X;
+            Top = clamped.Y;
+        });
+    }
+
+    private Point ClampOriginToVisibleScreens(double x, double y, double width, double height)
+    {
+        var screens = Forms.Screen.AllScreens;
+        if (screens == null || screens.Length == 0)
+        {
+            var fallback = SystemParameters.WorkArea;
+            return new Point(
+                Math.Clamp(x, fallback.Left - width + 32, fallback.Right - 32),
+                Math.Clamp(y, fallback.Top - height + 32, fallback.Bottom - 32)
+            );
+        }
+
+        double scaleX = 1.0;
+        double scaleY = 1.0;
+        var source = PresentationSource.FromVisual(this);
+        if (source?.CompositionTarget != null)
+        {
+            var m = source.CompositionTarget.TransformFromDevice;
+            scaleX = m.M11;
+            scaleY = m.M22;
+        }
+
+        Rect? matched = null;
+        double bestDist = double.MaxValue;
+        var candidate = new Rect(x, y, width, height);
+
+        foreach (var scr in screens)
+        {
+            var waPx = scr.WorkingArea;
+            var wa = new Rect(waPx.Left * scaleX, waPx.Top * scaleY, waPx.Width * scaleX, waPx.Height * scaleY);
+            if (wa.IntersectsWith(candidate))
+            {
+                matched = wa;
+                break;
+            }
+            double cx = wa.Left + wa.Width / 2.0;
+            double cy = wa.Top + wa.Height / 2.0;
+            double dist = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                matched = wa;
+            }
+        }
+
+        var target = matched ?? SystemParameters.WorkArea;
+        return new Point(
+            Math.Clamp(x, target.Left - width + 32, target.Right - 32),
+            Math.Clamp(y, target.Top - height + 32, target.Bottom - 32)
+        );
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -210,6 +281,7 @@ public partial class MainWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _refreshTimer.Stop();
         _activityTimer.Stop();
         _foregroundTimer.Stop();
@@ -248,6 +320,7 @@ public partial class MainWindow : Window
                 _webViewReady = true;
                 PushHudScale();
                 PushHudPaused();
+                PushLowThreshold();
                 PushHudState(loading: _isFetching, cooldownSec: 0);
                 PushDemoWorkingState();
                 PushDemoWeakState();
@@ -470,7 +543,7 @@ public partial class MainWindow : Window
 
         var alertItem = new System.Windows.Controls.MenuItem
         {
-            Header = "低额度系统提醒 (≤15%)",
+            Header = $"低额度系统提醒 (≤{_lowThreshold}%)",
             IsCheckable = true,
             IsChecked = _notificationsEnabled
         };
@@ -481,6 +554,27 @@ public partial class MainWindow : Window
             SavePrefs();
         };
         menu.Items.Add(alertItem);
+
+        var thresholdParent = new System.Windows.Controls.MenuItem { Header = $"预警阈值 (≤{_lowThreshold}%)" };
+        foreach (int val in new[] { 10, 15, 20 })
+        {
+            int targetVal = val;
+            var tItem = new System.Windows.Controls.MenuItem
+            {
+                Header = $"{val}%",
+                IsCheckable = true,
+                IsChecked = _lowThreshold == val
+            };
+            tItem.Click += (_, _) =>
+            {
+                _lowThreshold = targetVal;
+                _prefs.LowThreshold = targetVal;
+                SavePrefs();
+                PushLowThreshold();
+            };
+            thresholdParent.Items.Add(tItem);
+        }
+        menu.Items.Add(thresholdParent);
 
         var demoItem = new System.Windows.Controls.MenuItem
         {
@@ -522,6 +616,10 @@ public partial class MainWindow : Window
         menu.Items.Add(demoDeadItem);
 
         menu.Items.Add(new Separator());
+
+        var diagItem = new System.Windows.Controls.MenuItem { Header = "复制诊断信息" };
+        diagItem.Click += (_, _) => CopyDiagnostics();
+        menu.Items.Add(diagItem);
 
         var closeItem = new System.Windows.Controls.MenuItem { Header = "关闭悬浮窗" };
         closeItem.Click += (_, _) => CloseFromMenu();
@@ -831,6 +929,9 @@ public partial class MainWindow : Window
     private void PushHudPaused() =>
         EvalJs($"window.__setHudPaused && window.__setHudPaused({(_isPaused ? "true" : "false")});");
 
+    private void PushLowThreshold() =>
+        EvalJs($"window.__setLowThreshold && window.__setLowThreshold({_lowThreshold});");
+
     private void PushHudState(bool loading, int cooldownSec) =>
         EvalJs($"window.__setHudState && window.__setHudState({{pinned:{(_isPinned ? "true" : "false")},loading:{(loading ? "true" : "false")},cooldownSec:{cooldownSec}}});");
 
@@ -872,15 +973,47 @@ public partial class MainWindow : Window
         }
     }
 
+    private void CopyDiagnostics()
+    {
+        try
+        {
+            string iso = _lastFetchUtc?.ToString("o", CultureInfo.InvariantCulture) ?? "none";
+            string report = string.Join(Environment.NewLine, new[]
+            {
+                "Long-tigravity Diagnostics (Windows)",
+                $"PID: {Environment.ProcessId}",
+                $"Scale: {_hudScale:0.00}",
+                $"LowThreshold: {_lowThreshold}%",
+                $"Notifications: {_notificationsEnabled}",
+                $"Pinned: {_isPinned}, Paused: {_isPaused}",
+                $"PetState: {_petState}, ActiveRuns: {_activeRunCount}",
+                $"Fetcher: {_config.FetcherPath}",
+                $"ActivityFile: {_config.ActivityFilePath}",
+                $"LastFetch: {iso} (status={_lastQuotaStatus})",
+                $"Quotas: {_lastQuotaSummary}"
+            });
+            System.Windows.Clipboard.SetText(report);
+            PostSystemNotification("Long-tigravity 诊断信息", "已复制脱敏诊断信息到剪贴板。");
+        }
+        catch
+        {
+            // Ignore clipboard errors
+        }
+    }
+
     private void CheckLowQuotaNotifications(string jsonText)
     {
-        if (!_notificationsEnabled) return;
         try
         {
             using var doc = JsonDocument.Parse(jsonText);
             var root = doc.RootElement;
-            if (!root.TryGetProperty("status", out var st) || st.GetString() != "ok") return;
+            string status = root.TryGetProperty("status", out var st) ? (st.GetString() ?? "error") : "error";
+            _lastQuotaStatus = status;
+            if (status != "ok") return;
             if (!root.TryGetProperty("quotas", out var quotas) || quotas.ValueKind != JsonValueKind.Array) return;
+
+            var summaryParts = new List<string>();
+            double threshold = _lowThreshold;
 
             foreach (var bucket in quotas.EnumerateArray())
             {
@@ -895,31 +1028,51 @@ public partial class MainWindow : Window
                     continue;
                 }
 
+                string pctText = Math.Abs(pct - Math.Round(pct)) < 0.01
+                    ? $"{(int)Math.Round(pct)}%"
+                    : $"{pct:0.0}%";
+                summaryParts.Add($"{id}={pctText}");
+
                 string resetAt = bucket.TryGetProperty("resetAt", out var rstEl) && rstEl.ValueKind == JsonValueKind.String
                     ? (rstEl.GetString() ?? "")
                     : "";
                 string alertKey = $"{id}|{resetAt}";
+                string group = bucket.TryGetProperty("group", out var grpEl) && grpEl.ValueKind == JsonValueKind.String
+                    ? (grpEl.GetString() ?? id)
+                    : id;
+                string win = bucket.TryGetProperty("window", out var winEl) && winEl.ValueKind == JsonValueKind.String
+                    ? (winEl.GetString() ?? "")
+                    : "";
 
-                if (pct <= 15.0)
+                if (_notificationsEnabled)
                 {
-                    if (_alertedLowBuckets.Add(alertKey))
+                    if (_lastBucketPercents.TryGetValue(id, out double prevPct) &&
+                        (id == "gemini-5h" || id == "gemini-weekly") &&
+                        ((prevPct <= threshold && pct >= 90.0) || (pct - prevPct >= 50.0 && pct >= 80.0)))
                     {
-                        string group = bucket.TryGetProperty("group", out var grpEl) && grpEl.ValueKind == JsonValueKind.String
-                            ? (grpEl.GetString() ?? id)
-                            : id;
-                        string win = bucket.TryGetProperty("window", out var winEl) && winEl.ValueKind == JsonValueKind.String
-                            ? (winEl.GetString() ?? "")
-                            : "";
-                        string pctText = Math.Abs(pct - Math.Round(pct)) < 0.01
-                            ? $"{(int)Math.Round(pct)}%"
-                            : $"{pct:0.0}%";
-                        PostSystemNotification("Long-tigravity 额度预警", $"{group} {win} 仅剩 {pctText}，请留意额度消耗。");
+                        string label = string.IsNullOrEmpty(win) ? group : $"{group} {win}";
+                        PostSystemNotification("Long-tigravity 额度已恢复", $"{label} 额度已重置恢复至 {pctText}，小宠满血复活！");
+                    }
+
+                    if (pct <= threshold)
+                    {
+                        if (_alertedLowBuckets.Add(alertKey))
+                        {
+                            PostSystemNotification("Long-tigravity 额度预警", $"{group} {win} 仅剩 {pctText}，请留意额度消耗。");
+                        }
+                    }
+                    else if (pct > threshold + 5.0)
+                    {
+                        _alertedLowBuckets.RemoveWhere(k => k.StartsWith($"{id}|", StringComparison.Ordinal));
                     }
                 }
-                else if (pct > 20.0)
-                {
-                    _alertedLowBuckets.RemoveWhere(k => k.StartsWith($"{id}|", StringComparison.Ordinal));
-                }
+
+                _lastBucketPercents[id] = pct;
+            }
+
+            if (summaryParts.Count > 0)
+            {
+                _lastQuotaSummary = string.Join(", ", summaryParts);
             }
         }
         catch

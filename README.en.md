@@ -100,9 +100,9 @@ After installation, restart Antigravity once and type `/quota-hud` to launch the
 | **Left-click & drag** | Switches to dangling pose with 60fps damped pendulum physics and a bouncy landing on release |
 | **25–30s idle** | Randomly snaps into an idle surprise: **Zen Meditation**, **Crossed Arms**, or **Kung-Fu Stance** |
 | **Poke while working** | Doubles typing speed with annoyed horizontal jitter; repeated pokes trigger **Working Redhead** |
-| **Gemini quota < 15%** | Enters **Weak / Exhausted** mode: pale drained head, heavy panting sway, tired mist, slow exhausted typing while working, and exhausted dangling poses (casual & suited) when dragged—also previewable via right-click menu |
+| **Gemini quota ≤ threshold (default 15%)** | Enters **Weak / Exhausted** mode: pale drained head, heavy panting sway, tired mist, slow exhausted typing while working, and exhausted dangling poses (casual & suited) when dragged—threshold switchable (`10% / 15% / 20%`) via right-click menu |
 | **Gemini quota hits 0%** | Plays a collapse sequence (`dizzy stagger → backward fall → suit_dead`), hiding the 4 bottom rings on landing and showing a live per-second reset countdown above (prioritizes weekly reset if 0%, else 5h reset); on recovery, plays `push up off the ground → stand up & unsuit to recover` and restores the 4 rings; clicking twitches with `💀`, dragging lifts with `suit_weak_drag`, and running a Claude task temporarily gets up into weak-working mode with the 4 rings visible |
-| **Right-Click / `Control + Left-Click`** | Native control menu: Refresh quota now, HUD size (`Small 80%` / `Medium 100%` / `Large 125%`), Always on top, Pause animations (power-saving), Low-quota alerts (`≤15%`), Preview work mode, Preview weak mode, Preview dead mode, Close HUD |
+| **Right-Click / `Control + Left-Click`** | Native control menu: Refresh quota now, HUD size (`Small 80%` / `Medium 100%` / `Large 125%`), Always on top, Pause animations (power-saving), Low-quota alerts toggle, Alert threshold (`10% / 15% / 20%`), Preview work mode, Preview weak mode, Preview dead mode, Copy diagnostics, Close HUD |
 
 ---
 
@@ -114,9 +114,9 @@ After installation, restart Antigravity once and type `/quota-hud` to launch the
 ![C Weekly](https://img.shields.io/badge/3P%2FClaude%20Weekly-Deep%20Amber-d97706?style=flat-square)
 
 - **Smart Adaptive Refresh**: Refreshes every **30s** while tasks run, **immediately** when a task finishes, and every **5m** when idle.
-- **Hover Details Without Clutter**: Hover any `20px` ring to inspect the exact percentage and a live-ticking local reset countdown.
-- **Low-Quota Alerts, Weak & 0% Collapsed Mode**: Any bucket dropping to `≤ 15%` pulses red and can trigger a native macOS/Windows notification; when Gemini (5h or weekly) drops below `15%`, the pet enters an exhausted pale-headed weak state; when either Gemini 5h or weekly quota hits `0%`, the pet collapses flat in a suit, hides the 4 bottom rings, and displays a per-second reset countdown above (temporarily switching to weak-working mode if a Claude task starts).
-- **Sidebar & Inline Trend Panel**: `/check-quota` opens the native MCP App card view with inline SVG sparklines and estimated depletion time from local samples.
+- **Hover Details & Stale Fallback**: Hover any `20px` ring to inspect the exact percentage, reset countdown, and **AI Credits balance**; on transient fetch failures, the HUD keeps the last valid rings and pet state while indicating stale age on hover.
+- **Unified Alerts, Recovery & 0% Mode**: A single configurable threshold (`10% / 15% / 20%`, default `15%`) drives red ring alerts, weak state, and native low-quota notifications, plus a "quota restored" alert when Gemini resets; at `0%`, the pet collapses in a suit, hides the 4 rings, and counts down to reset per second.
+- **Sidebar & Inline Trend Panel**: `/check-quota` opens the native MCP App card view with **24h / 7d** range switching, reset-aware depletion estimates ("won't exhaust before reset"), and **JSON / CSV** export.
 - **Auto-Restore Across Restarts**: Remembers whether the floating HUD was open and restores it automatically next time Antigravity starts.
 
 ---

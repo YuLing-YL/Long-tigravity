@@ -12,6 +12,7 @@ const MAX_ERROR_LEN = 500;
 const DEFAULT_CACHE_TTL_MS = 30_000;
 const DEFAULT_MIN_COOLDOWN_MS = 10_000;
 const DEFAULT_TIMEOUT_MS = 15_000;
+export const DEFAULT_LOW_QUOTA_THRESHOLD = 15;
 
 /**
  * Strip ANSI escape sequences and trim surrounding whitespace.
@@ -51,10 +52,14 @@ export function findAgyBinary(env = process.env, platform = process.platform) {
   }
 
   const isWin = platform === "win32";
-  const pathApi = process.platform === "win32" ? path.win32 : path;
+  const pathApi = isWin ? path.win32 : path.posix;
   const rawPath = env.PATH || env.Path || "";
   const pathDirs = rawPath.split(isWin ? ";" : path.delimiter).filter(Boolean);
   const homeDir = env.USERPROFILE || env.HOME || os.homedir();
+  const joinForDir = (dir, name) => {
+    const dirIsWin = isWin && (/^[A-Za-z]:/.test(dir) || dir.includes("\\") || process.platform === "win32");
+    return (dirIsWin ? path.win32 : path.posix).join(dir, name);
+  };
 
   const searchDirs = isWin
     ? [
@@ -76,7 +81,7 @@ export function findAgyBinary(env = process.env, platform = process.platform) {
 
   for (const dir of searchDirs) {
     for (const name of fileNames) {
-      const candidate = pathApi.join(dir, name);
+      const candidate = joinForDir(dir, name);
       const normKey = isWin ? candidate.toLowerCase() : candidate;
       if (seen.has(normKey)) continue;
       seen.add(normKey);
@@ -125,9 +130,9 @@ function pickFirstNumber(obj, keys) {
   return null;
 }
 
-function deriveStatusFromPercent(percent) {
+function deriveStatusFromPercent(percent, lowThreshold = DEFAULT_LOW_QUOTA_THRESHOLD) {
   if (percent === null || percent === undefined) return "unknown";
-  if (percent <= 10) return "critical";
+  if (percent <= lowThreshold) return "critical";
   if (percent <= 30) return "warning";
   return "ok";
 }
