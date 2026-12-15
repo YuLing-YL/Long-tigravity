@@ -107,7 +107,7 @@ func floodFillWhiteFallback(cgImage: CGImage) -> CGImage? {
   return ctx.makeImage()
 }
 
-func cutoutSuitDead(cgImage: CGImage) -> CGImage? {
+func cutoutWithInteriorHoleFill(cgImage: CGImage, preserveSoul: Bool = false) -> CGImage? {
   guard let visionCG = visionCutout(cgImage: cgImage) else {
     return floodFillWhiteFallback(cgImage: cgImage)
   }
@@ -169,6 +169,10 @@ func cutoutSuitDead(cgImage: CGImage) -> CGImage? {
       vRaw[i + 2] = origRaw[i + 2]
       vRaw[i + 3] = 255
     }
+  }
+
+  guard preserveSoul else {
+    return vCtx.makeImage()
   }
 
   // 2. Recover the floating translucent icy-blue soul wisp in exterior pixels
@@ -403,6 +407,9 @@ let pairs: [(stems: [String], flip: Bool, paddingBottom: CGFloat)] = [
   (["idle_weak_drag"], false, 14),
   (["suit_weak_drag"], false, 14),
   (["suit_dead"], false, 10),
+  (["suit_dead_dizzy"], false, 10),
+  (["suit_dead_fall"], false, 10),
+  (["suit_dead_getup"], false, 10),
 ]
 
 let requestedStems = Set(CommandLine.arguments.dropFirst())
@@ -418,9 +425,14 @@ for pair in activePairs {
       fputs("Missing or unreadable weak raw image for stem: \(stem) in \(rawDir.path)\n", stderr)
       exit(1)
     }
-    let rawCut: CGImage? = (stem == "suit_dead")
-      ? cutoutSuitDead(cgImage: cgImg)
-      : (visionCutout(cgImage: cgImg) ?? floodFillWhiteFallback(cgImage: cgImg))
+    let rawCut: CGImage?
+    if stem == "suit_dead" {
+      rawCut = cutoutWithInteriorHoleFill(cgImage: cgImg, preserveSoul: true)
+    } else if stem == "suit_dead_dizzy" || stem == "suit_dead_fall" || stem == "suit_dead_getup" {
+      rawCut = cutoutWithInteriorHoleFill(cgImage: cgImg, preserveSoul: false)
+    } else {
+      rawCut = visionCutout(cgImage: cgImg) ?? floodFillWhiteFallback(cgImage: cgImg)
+    }
     guard let cut = rawCut,
           let b = alphaBounds(cut) else {
       fputs("Failed to cut out weak sprite: \(stem)\n", stderr)

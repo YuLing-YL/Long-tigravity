@@ -161,6 +161,19 @@ body {
   animation: pet-dead-poke 0.38s ease-out 1 !important;
 }
 
+/* 额度清零倒下 / 恢复站起过渡动画 */
+.hud-pet-rig.is-dying {
+  animation: pet-dead-collapse 0.52s cubic-bezier(0.32, 0, 0.67, 0.25) forwards;
+}
+
+.hud-pet-rig.is-reviving {
+  animation: pet-dead-revive 0.48s cubic-bezier(0.22, 1.2, 0.36, 1);
+}
+
+.hud-pet-rig.is-dead-land {
+  animation: pet-dead-thud 0.28s ease-out 1 !important;
+}
+
 /* 空闲单击：视频实帧 3D 捧腹大笑序列，不额外加 CSS 晃动 */
 .hud-pet-rig.is-laughing {
   animation: none;
@@ -242,6 +255,25 @@ body {
   55% { transform: translate(1.5px, 0.5px) rotate(1.5deg); }
   80% { transform: translate(-1px, 0.5px) rotate(-0.8deg); }
   100% { transform: translate(0, 0) rotate(0deg); }
+}
+
+@keyframes pet-dead-collapse {
+  0% { transform: translateY(0) rotate(0deg) scale(1); }
+  35% { transform: translateY(1px) rotate(-3deg) scale(0.98, 1.02); }
+  75% { transform: translateY(4px) rotate(2deg) scale(1.03, 0.96); }
+  100% { transform: translateY(6px) rotate(0deg) scale(1.04, 0.95); }
+}
+
+@keyframes pet-dead-revive {
+  0% { transform: translateY(5px) scale(1.04, 0.94); }
+  55% { transform: translateY(-2px) scale(0.97, 1.03); }
+  100% { transform: translateY(0) scale(1, 1); }
+}
+
+@keyframes pet-dead-thud {
+  0% { transform: translateY(-3px) scale(0.97, 1.04); }
+  45% { transform: translateY(2px) scale(1.05, 0.93); }
+  100% { transform: translateY(0) scale(1, 1); }
 }
 
 @keyframes pet-dance-groove {

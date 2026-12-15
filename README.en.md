@@ -101,7 +101,7 @@ After installation, restart Antigravity once and type `/quota-hud` to launch the
 | **25–30s idle** | Randomly snaps into an idle surprise: **Zen Meditation**, **Crossed Arms**, or **Kung-Fu Stance** |
 | **Poke while working** | Doubles typing speed with annoyed horizontal jitter; repeated pokes trigger **Working Redhead** |
 | **Gemini quota < 15%** | Enters **Weak / Exhausted** mode: pale drained head, heavy panting sway, tired mist, slow exhausted typing while working, and exhausted dangling poses (casual & suited) when dragged—also previewable via right-click menu |
-| **Gemini quota hits 0%** | Collapses flat in a business suit (`suit_dead`), hides the 4 bottom rings, and shows a live per-second reset countdown above (prioritizes weekly reset if 0%, else 5h reset); clicking twitches with `💀`, dragging lifts with `suit_weak_drag`, and running a task with Claude temporarily switches back to weak-working mode with the 4 rings visible |
+| **Gemini quota hits 0%** | Plays a collapse sequence (`dizzy stagger → backward fall → suit_dead`), hiding the 4 bottom rings on landing and showing a live per-second reset countdown above (prioritizes weekly reset if 0%, else 5h reset); on recovery, plays `push up off the ground → stand up & unsuit to recover` and restores the 4 rings; clicking twitches with `💀`, dragging lifts with `suit_weak_drag`, and running a Claude task temporarily gets up into weak-working mode with the 4 rings visible |
 | **Right-Click / `Control + Left-Click`** | Native control menu: Refresh quota now, HUD size (`Small 80%` / `Medium 100%` / `Large 125%`), Always on top, Pause animations (power-saving), Low-quota alerts (`≤15%`), Preview work mode, Preview weak mode, Preview dead mode, Close HUD |
 
 ---

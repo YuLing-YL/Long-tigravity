@@ -131,6 +131,9 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
     "suit_drag.png",
     "suit_weak_drag.png",
     "suit_dead.png",
+    "suit_dead_dizzy.png",
+    "suit_dead_fall.png",
+    "suit_dead_getup.png",
     "work_type_1.png",
     "work_type_2.png",
     "work_weak_1.png",
@@ -166,6 +169,11 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.match(hudHtml, /suit_drag/);
   assert.match(hudHtml, /suit_weak_drag/);
   assert.match(hudHtml, /suit_dead/);
+  assert.match(hudHtml, /suit_dead_dizzy/);
+  assert.match(hudHtml, /suit_dead_fall/);
+  assert.match(hudHtml, /suit_dead_getup/);
+  assert.match(hudHtml, /transitionToDead/);
+  assert.match(hudHtml, /transitionFromDead/);
   assert.match(hudHtml, /hud-dead-countdown/);
   assert.match(hudHtml, /is-dead/);
   assert.match(hudHtml, /activeRunCount >= 2/);

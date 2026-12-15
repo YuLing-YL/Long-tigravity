@@ -104,6 +104,7 @@
         isQuotaWeak: false,
         isQuotaDead: false,
         deadResetAt: null,
+        hasReceivedFirstSnapshot: false,
         domHoveredSlot: null,
         hostHoveredSlot: null,
         snapshot: null,
@@ -118,13 +119,15 @@
         return Boolean(uiState.demoWeak || uiState.isQuotaWeak || isEffectiveDead());
       }
 
-      function shouldShowDeadLayout() {
-        const wantWorking =
-          uiState.demoWorking ||
-          uiState.hostPetState === "working" ||
-          PetAnimator.mode === "working" ||
-          PetAnimator.mode === "suiting_up";
-        return isEffectiveDead() && !wantWorking;
+      function shouldShowDeadCountdown() {
+        return isEffectiveDead() && PetAnimator.mode === "idle";
+      }
+
+      function shouldHideGaugesForDead() {
+        return (
+          (isEffectiveDead() && PetAnimator.mode === "idle") ||
+          (PetAnimator.mode === "reviving" && !PetAnimator.reviveStoodUp)
+        );
       }
 
       function getActiveDeadResetAt() {
@@ -156,15 +159,14 @@
       let deadCountdownTimer = null;
 
       function syncDeadChrome() {
-        const showDead = shouldShowDeadLayout();
-        const wasHidden = gaugesEl.hidden;
-        gaugesEl.hidden = showDead;
-        deadCountdownEl.hidden = !showDead;
-        if (showDead) {
+        const showCountdown = shouldShowDeadCountdown();
+        const hideGauges = shouldHideGaugesForDead();
+        const wasGaugesHidden = gaugesEl.hidden;
+        const wasCountdownHidden = deadCountdownEl.hidden;
+        gaugesEl.hidden = hideGauges;
+        deadCountdownEl.hidden = !showCountdown;
+        if (showCountdown) {
           deadCountdownEl.textContent = formatDeadCountdown(getActiveDeadResetAt());
-          uiState.domHoveredSlot = null;
-          uiState.hostHoveredSlot = null;
-          gaugeEls.forEach((el) => el.classList.remove("is-hovered"));
           if (!deadCountdownTimer) {
             deadCountdownTimer = setInterval(() => {
               deadCountdownEl.textContent = formatDeadCountdown(getActiveDeadResetAt());
@@ -174,7 +176,12 @@
           clearInterval(deadCountdownTimer);
           deadCountdownTimer = null;
         }
-        if (wasHidden !== showDead) {
+        if (hideGauges) {
+          uiState.domHoveredSlot = null;
+          uiState.hostHoveredSlot = null;
+          gaugeEls.forEach((el) => el.classList.remove("is-hovered"));
+        }
+        if (wasGaugesHidden !== hideGauges || wasCountdownHidden !== !showCountdown) {
           renderTooltip();
           reportSize();
         }
@@ -281,15 +288,17 @@
       };
 
       const PetAnimator = {
-        mode: "idle", // "idle" | "suiting_up" | "working" | "unsuiting"
+        mode: "idle", // "idle" | "suiting_up" | "working" | "unsuiting" | "dying" | "reviving"
         idleAction: "none", // "none" | "laugh" | "dance" | "angry" | "kungfu" | "zen" | "arms"
         workMood: "normal", // "normal" | "annoyed" | "redhead"
         isDragging: false,
         dragUseSuit: false,
+        reviveStoodUp: false,
         pendulumAngle: 0,
         pendulumVel: 0,
         pendulumRaf: null,
         landingTimer: null,
+        deadLandTimer: null,
         idleClickTimes: [],
         workClickTimes: [],
         lastUserClickAt: Date.now(),
@@ -323,6 +332,7 @@
           clearTimeout(this.weakBreathTimer);
           clearTimeout(this.weakShiverTimer);
           clearTimeout(this.deadPokeTimer);
+          clearTimeout(this.deadLandTimer);
           clearTimeout(this.landingTimer);
           if (this.pendulumRaf !== null) {
             cancelAnimationFrame(this.pendulumRaf);
@@ -377,6 +387,7 @@
             "is-impatient",
             "is-weak-shiver",
             "is-dead-poke",
+            "is-dead-land",
             "is-clicked",
             "is-dragging",
             "is-landing",
@@ -389,6 +400,8 @@
             "is-idle",
             "is-weak-idle",
             "is-dead",
+            "is-dying",
+            "is-reviving",
             "is-transitioning",
             "is-working",
             "is-weak-working",
@@ -411,6 +424,8 @@
           if (this.isDragging) return;
           const useSuit =
             isEffectiveDead() ||
+            this.mode === "dying" ||
+            this.mode === "reviving" ||
             this.mode === "working" ||
             this.mode === "suiting_up" ||
             uiState.demoWorking ||
@@ -714,7 +729,7 @@
           }, delay);
         },
 
-        enterIdle() {
+        enterIdle(opts = {}) {
           this.clearTimers();
           this.mode = "idle";
           this.idleAction = "none";
@@ -726,6 +741,12 @@
             petStage.classList.remove("is-weak-mist");
             this.showSprite("suit_dead", !uiState.paused);
             this.setRigClass("is-dead");
+            if (opts.fromCollapse && !uiState.paused) {
+              petRig.classList.add("is-dead-land");
+              this.deadLandTimer = setTimeout(() => {
+                petRig.classList.remove("is-dead-land");
+              }, 280);
+            }
           } else if (isEffectiveWeak()) {
             this.weakBreathStep = 0;
             this.showSprite("idle_weak_1", !uiState.paused);
@@ -811,19 +832,142 @@
           syncDeadChrome();
         },
 
-        syncWeakVisuals() {
-          syncDeadChrome();
+        syncWeakVisuals({ prevDead = null, allowDeadTransition = true } = {}) {
+          const nextDead = isEffectiveDead();
           if (this.isDragging) {
-            this.showSprite(this.resolveDragSpriteKey(isEffectiveDead() ? true : this.dragUseSuit), false);
+            this.showSprite(this.resolveDragSpriteKey(nextDead ? true : this.dragUseSuit), false);
+            syncDeadChrome();
             return;
           }
-          if (this.mode === "suiting_up" || this.mode === "unsuiting") {
+          if (allowDeadTransition && prevDead !== null && prevDead !== nextDead) {
+            if (nextDead) {
+              if (this.mode === "idle" || this.mode === "reviving") {
+                this.transitionToDead();
+                return;
+              }
+            } else if ((this.mode === "idle" && this.currentKey === "suit_dead") || this.mode === "dying") {
+              this.transitionFromDead();
+              return;
+            }
+          }
+          syncDeadChrome();
+          if (
+            this.mode === "suiting_up" ||
+            this.mode === "unsuiting" ||
+            this.mode === "dying" ||
+            this.mode === "reviving"
+          ) {
             return;
           }
-          if (this.mode === "idle" && (this.idleAction !== "angry" || isEffectiveDead())) {
+          if (this.mode === "idle" && (this.idleAction !== "angry" || nextDead)) {
             this.enterIdle();
           } else if (this.mode === "working" && this.workMood !== "redhead") {
             this.enterWorking();
+          }
+        },
+
+        transitionToDead() {
+          if (uiState.paused) {
+            this.enterIdle();
+            return;
+          }
+          if (this.mode === "dying" || (this.mode === "idle" && this.currentKey === "suit_dead")) {
+            return;
+          }
+          this.clearTimers();
+          this.mode = "dying";
+          this.idleAction = "none";
+          this.workMood = "normal";
+          this.idleClickTimes = [];
+          this.clearTemporaryRigClasses();
+          petStage.classList.remove("is-weak-mist");
+          petStage.dataset.state = "dying";
+          syncDeadChrome();
+          this.setRigClass("is-dying");
+          this.showSprite("suit_dead_dizzy", true);
+          triggerFx("💫");
+
+          this.transitionTimers.push(
+            setTimeout(() => {
+              if (this.mode !== "dying") return;
+              this.showSprite("suit_dead_fall", true);
+            }, 260),
+          );
+
+          this.transitionTimers.push(
+            setTimeout(() => {
+              if (this.mode !== "dying") return;
+              triggerFx("💀");
+              this.enterIdle({ fromCollapse: true });
+            }, 500),
+          );
+        },
+
+        transitionFromDead() {
+          const wantWorking = uiState.demoWorking || uiState.hostPetState === "working";
+          if (uiState.paused) {
+            if (wantWorking) {
+              this.enterWorking();
+            } else {
+              this.enterIdle();
+            }
+            return;
+          }
+          if (this.mode === "reviving") return;
+          this.clearTimers();
+          this.mode = "reviving";
+          this.reviveStoodUp = false;
+          this.idleAction = "none";
+          this.workMood = "normal";
+          this.clearTemporaryRigClasses();
+          petStage.classList.remove("is-weak-mist");
+          petStage.dataset.state = "reviving";
+          syncDeadChrome();
+          this.setRigClass("is-reviving");
+          this.showSprite("suit_dead_getup", true);
+
+          this.transitionTimers.push(
+            setTimeout(() => {
+              if (this.mode !== "reviving") return;
+              this.showSprite("suit_stand", true);
+              this.reviveStoodUp = true;
+              syncDeadChrome();
+            }, 280),
+          );
+
+          if (wantWorking) {
+            this.transitionTimers.push(
+              setTimeout(() => {
+                if (this.mode !== "reviving") return;
+                this.showSprite("suit_side", true);
+              }, 460),
+            );
+            this.transitionTimers.push(
+              setTimeout(() => {
+                if (this.mode !== "reviving") return;
+                this.enterWorking();
+              }, 640),
+            );
+          } else {
+            this.transitionTimers.push(
+              setTimeout(() => {
+                if (this.mode !== "reviving") return;
+                this.showSprite("suit_transition", true);
+              }, 480),
+            );
+            this.transitionTimers.push(
+              setTimeout(() => {
+                if (this.mode !== "reviving") return;
+                this.showSprite("idle_side", true);
+              }, 660),
+            );
+            this.transitionTimers.push(
+              setTimeout(() => {
+                if (this.mode !== "reviving") return;
+                triggerFx("✨");
+                this.enterIdle();
+              }, 840),
+            );
           }
         },
 
@@ -839,13 +983,14 @@
           syncDeadChrome();
           this.setRigClass("is-transitioning");
           const fromDead = isEffectiveDead();
-          this.showSprite(fromDead ? "suit_stand" : "idle_side", true);
+          this.showSprite(fromDead ? "suit_dead_getup" : "idle_side", true);
           triggerFx(fromDead ? "💦" : "👔");
 
           const steps = fromDead
             ? [
-                { at: 160, key: "suit_side" },
-                { at: 320, key: "work_weak_1" },
+                { at: 200, key: "suit_stand" },
+                { at: 380, key: "suit_side" },
+                { at: 540, key: "work_weak_1" },
               ]
             : [
                 { at: 160, key: "suit_transition" },
@@ -866,7 +1011,7 @@
             setTimeout(() => {
               if (this.mode !== "suiting_up") return;
               this.enterWorking();
-            }, fromDead ? 480 : 900),
+            }, fromDead ? 680 : 900),
           );
         },
 
@@ -884,7 +1029,10 @@
 
           const toDead = isEffectiveDead();
           const steps = toDead
-            ? [{ at: 180, key: "suit_stand" }]
+            ? [
+                { at: 170, key: "suit_dead_dizzy" },
+                { at: 410, key: "suit_dead_fall" },
+              ]
             : [
                 { at: 170, key: "suit_stand" },
                 { at: 340, key: "suit_transition" },
@@ -894,6 +1042,7 @@
             this.transitionTimers.push(
               setTimeout(() => {
                 if (this.mode !== "unsuiting") return;
+                if (toDead && st.key === "suit_dead_dizzy") triggerFx("💫");
                 this.showSprite(st.key, true);
               }, st.at),
             );
@@ -902,9 +1051,9 @@
           this.transitionTimers.push(
             setTimeout(() => {
               if (this.mode !== "unsuiting") return;
-              if (!toDead) triggerFx("✨");
-              this.enterIdle();
-            }, toDead ? 360 : 690),
+              triggerFx(toDead ? "💀" : "✨");
+              this.enterIdle({ fromCollapse: toDead });
+            }, toDead ? 640 : 690),
           );
         },
 
@@ -1047,11 +1196,13 @@
         uiState.isQuotaWeak = [uiState.slots[0], uiState.slots[1]].some(
           (s) => s?.item && typeof s.item.remainingPercent === "number" && s.item.remainingPercent < 15,
         );
+        const isFirst = !uiState.hasReceivedFirstSnapshot;
+        uiState.hasReceivedFirstSnapshot = true;
         renderGauges();
         syncDeadChrome();
         renderTooltip();
         if (prevWeak !== isEffectiveWeak() || prevDead !== isEffectiveDead()) {
-          PetAnimator.syncWeakVisuals();
+          PetAnimator.syncWeakVisuals({ prevDead, allowDeadTransition: !isFirst });
         }
       }
 
@@ -1149,6 +1300,12 @@
         if (uiState.paused) {
           PetAnimator.clearTimers();
           PetAnimator.clearTemporaryRigClasses();
+          if (PetAnimator.mode === "dying") {
+            PetAnimator.mode = "idle";
+          } else if (PetAnimator.mode === "reviving") {
+            PetAnimator.mode = (uiState.demoWorking || uiState.hostPetState === "working") ? "working" : "idle";
+            PetAnimator.reviveStoodUp = true;
+          }
           if (PetAnimator.mode === "working" || uiState.demoWorking || uiState.hostPetState === "working") {
             PetAnimator.showSprite(isEffectiveWeak() ? "work_weak_1" : "work_type_1", false);
           } else if (isEffectiveDead()) {
@@ -1158,6 +1315,7 @@
             PetAnimator.idleAction = "none";
             PetAnimator.showSprite(isEffectiveWeak() ? "idle_weak_1" : "idle_stand", false);
           }
+          syncDeadChrome();
         } else if (PetAnimator.mode === "working") {
           PetAnimator.scheduleTypingTick();
         } else if (PetAnimator.mode === "idle") {
@@ -1190,9 +1348,10 @@
       };
 
       window.__setDemoDead = function (flag) {
+        const prevDead = isEffectiveDead();
         uiState.demoDead = Boolean(flag);
         uiState.demoDeadResetAt = uiState.demoDead ? Date.now() + 2 * 3600 * 1000 : null;
-        PetAnimator.syncWeakVisuals();
+        PetAnimator.syncWeakVisuals({ prevDead, allowDeadTransition: true });
       };
 
       window.__setPetDragging = function (dragging) {
