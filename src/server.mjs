@@ -583,7 +583,7 @@ export function createQuotaServer(options = {}) {
 
   const server = new McpServer({
     name: "long-tigravity",
-    version: "1.0.0",
+    version: "1.1.0",
   });
 
   const quotaInputShape = {

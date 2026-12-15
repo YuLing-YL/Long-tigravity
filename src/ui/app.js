@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 
-const app = new App({ name: "Long-tigravity", version: "1.0.0" }, {});
+const app = new App({ name: "Long-tigravity", version: "1.1.0" }, {});
 
 const state = {
   snapshot: null,
