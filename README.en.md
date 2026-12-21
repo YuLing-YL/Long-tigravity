@@ -102,7 +102,7 @@ After installation, restart Antigravity once and type `/quota-hud` to launch the
 | **Poke while working** | Doubles typing speed with annoyed horizontal jitter; repeated pokes trigger **Working Redhead** |
 | **Gemini quota ≤ threshold (default 15%)** | Enters **Weak / Exhausted** mode: pale drained head, heavy panting sway, tired mist, slow exhausted typing while working, and exhausted dangling poses (casual & suited) when dragged—threshold switchable (`10% / 15% / 20%`) via right-click menu |
 | **Gemini quota hits 0%** | Plays a collapse sequence (`dizzy stagger → backward fall → suit_dead`), hiding the 4 bottom rings on landing and showing a live per-second reset countdown above (prioritizes weekly reset if 0%, else 5h reset); on recovery, plays `push up off the ground → stand up & unsuit to recover` and restores the 4 rings; clicking twitches with `💀`, dragging lifts with `suit_weak_drag`, and running a Claude task temporarily gets up into weak-working mode with the 4 rings visible |
-| **Right-Click / `Control + Left-Click`** | Native control menu: Refresh quota now, HUD size (`Small 80%` / `Medium 100%` / `Large 125%`), Always on top, Pause animations (power-saving), Low-quota alerts toggle, Alert threshold (`10% / 15% / 20%`), Preview work mode, Preview weak mode, Preview dead mode, Copy diagnostics, Close HUD |
+| **Right-Click / `Control + Left-Click`** | Native control menu: Refresh quota now, **Display Mode** (Floating Pet / Pet + Menu Bar / Menu Bar Only), HUD size (`Small 80%` / `Medium 100%` / `Large 125%`), Always on top, Pause animations (power-saving), Low & burn-rate alerts toggle, Alert threshold (`10% / 15% / 20%`), **Language** (Auto / 中文 / English), Preview work/weak/dead modes, Copy diagnostics, Close HUD |
 
 ---
 
@@ -113,10 +113,10 @@ After installation, restart Antigravity once and type `/quota-hud` to launch the
 ![C 5h](https://img.shields.io/badge/3P%2FClaude%205h-Bright%20Orange-fb923c?style=flat-square)
 ![C Weekly](https://img.shields.io/badge/3P%2FClaude%20Weekly-Deep%20Amber-d97706?style=flat-square)
 
-- **Smart Adaptive Refresh**: Refreshes every **30s** while tasks run, **immediately** when a task finishes, and every **5m** when idle.
-- **Hover Details & Stale Fallback**: Hover any `20px` ring to inspect the exact percentage, reset countdown, and **AI Credits balance**; on transient fetch failures, the HUD keeps the last valid rings and pet state while indicating stale age on hover.
-- **Unified Alerts, Recovery & 0% Mode**: A single configurable threshold (`10% / 15% / 20%`, default `15%`) drives red ring alerts, weak state, and native low-quota notifications, plus a "quota restored" alert when Gemini resets; at `0%`, the pet collapses in a suit, hides the 4 rings, and counts down to reset per second.
-- **Sidebar & Inline Trend Panel**: `/check-quota` opens the native MCP App card view with **24h / 7d** range switching, reset-aware depletion estimates ("won't exhaust before reset"), and **JSON / CSV** export.
+- **Smart Adaptive & Background Refresh**: Refreshes every **30s** while tasks run, **immediately** when a task finishes, and every **5m** when idle; slows to every **15m** while hidden (paused in low-power mode) and shares `last-snapshot.json` cache with the MCP server.
+- **Hover Details & Menu Bar / Tray Mode**: Hover any `20px` ring for exact %, reset countdown, and **AI Credits balance**; switch between **Floating Pet**, **Pet + Menu Bar/Tray**, and **Menu Bar/Tray Only** (macOS displays e.g. `G78% C22%`, Windows updates tray tooltip).
+- **Unified Alerts, Predictive Burn Warning & Recovery**: One threshold (`10% / 15% / 20%`) synced across HUD, sidebar, and MCP via `hud-state.json`, plus predictive **fast-burn alerts** when ETA ≤ 30m before reset and recovery notifications when Gemini resets.
+- **Sidebar Panel & Agent Status Tool**: `/check-quota` offers **24h / 7d** sparklines, **7d Top 5 estimated session usage ranking**, **custom 4-ring mapping** (with auto-fill for new model groups), **Chinese / English toggle**, and **JSON / CSV** export; headless `get_quota_status` returns compact JSON with `recommendation` (`ok` / `conserve` / `switch_model`) for agents.
 - **Auto-Restore Across Restarts**: Remembers whether the floating HUD was open and restores it automatically next time Antigravity starts.
 
 ---

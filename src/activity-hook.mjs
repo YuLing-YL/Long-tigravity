@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 
 const ACTIVE_TTL_MS = 10 * 60 * 1000;
+const SESSION_RETENTION_MS = 60 * 60 * 1000;
+const MAX_SESSIONS = 40;
 
 function resolveActivityFile() {
   if (process.env.LONG_TIGRAVITY_ACTIVITY_FILE) {
@@ -46,6 +48,17 @@ function readExistingState(filePath) {
   }
 }
 
+function pickOptionalString(obj, keys, maxLen = 120) {
+  if (!obj || typeof obj !== "object") return undefined;
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === "string" && val.trim()) {
+      return val.trim().slice(0, maxLen);
+    }
+  }
+  return undefined;
+}
+
 async function main() {
   const mode = process.argv[2] === "stop" ? "stop" : "start";
   try {
@@ -63,6 +76,8 @@ async function main() {
       typeof payload?.conversationId === "string" && payload.conversationId.trim()
         ? payload.conversationId.trim()
         : "default";
+    const convTitle = pickOptionalString(payload, ["title", "conversationTitle", "name"], 120);
+    const convWorkspace = pickOptionalString(payload, ["workspace", "cwd"], 180);
 
     const activityFile = resolveActivityFile();
     fs.mkdirSync(path.dirname(activityFile), { recursive: true });
@@ -78,14 +93,50 @@ async function main() {
       }
     }
 
+    const sessions = {};
+    if (prev.sessions && typeof prev.sessions === "object") {
+      for (const [k, entry] of Object.entries(prev.sessions)) {
+        if (!entry || typeof entry !== "object") continue;
+        const lastSeen = typeof entry.lastSeenAt === "number" ? entry.lastSeenAt : 0;
+        if (lastSeen > 0 && now - lastSeen <= SESSION_RETENTION_MS && now - lastSeen >= -60_000) {
+          sessions[k] = { ...entry };
+        }
+      }
+    }
+
+    const existingSession = sessions[convId] && typeof sessions[convId] === "object" ? sessions[convId] : {};
+    const nextSession = {
+      ...existingSession,
+      startedAt: typeof existingSession.startedAt === "number" ? existingSession.startedAt : now,
+      lastSeenAt: now,
+    };
+    if (convTitle) nextSession.title = convTitle;
+    if (convWorkspace) nextSession.workspace = convWorkspace;
+
     if (mode === "start") {
       active[convId] = now;
+      delete nextSession.endedAt;
     } else {
       delete active[convId];
+      nextSession.endedAt = now;
+    }
+    sessions[convId] = nextSession;
+
+    // Cap sessions to MAX_SESSIONS keeping the most recently seen entries
+    const sessionEntries = Object.entries(sessions);
+    if (sessionEntries.length > MAX_SESSIONS) {
+      sessionEntries.sort((a, b) => (b[1]?.lastSeenAt || 0) - (a[1]?.lastSeenAt || 0));
+      for (const key of Object.keys(sessions)) {
+        delete sessions[key];
+      }
+      for (const [k, v] of sessionEntries.slice(0, MAX_SESSIONS)) {
+        sessions[k] = v;
+      }
     }
 
     const next = {
       active,
+      sessions,
       updatedAt: new Date(now).toISOString(),
     };
 

@@ -15,6 +15,7 @@ public sealed class HudConfig
     public string StateFilePath { get; set; } = "";
     public double RefreshSec { get; set; } = 300;
     public double WorkingRefreshSec { get; set; } = 30;
+    public double BgRefreshSec { get; set; } = 900;
     public string TargetBundleId { get; set; } = "com.google.antigravity";
     public string TargetProcessName { get; set; } = "Antigravity";
 
@@ -64,6 +65,13 @@ public sealed class HudConfig
                     if (next != null && double.TryParse(next, NumberStyles.Float, CultureInfo.InvariantCulture, out double workRefresh) && workRefresh >= 10)
                     {
                         cfg.WorkingRefreshSec = workRefresh;
+                        i++;
+                    }
+                    break;
+                case "--bg-refresh-sec":
+                    if (next != null && double.TryParse(next, NumberStyles.Float, CultureInfo.InvariantCulture, out double bgRefresh) && bgRefresh >= 60)
+                    {
+                        cfg.BgRefreshSec = bgRefresh;
                         i++;
                     }
                     break;

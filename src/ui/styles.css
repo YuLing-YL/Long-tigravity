@@ -524,3 +524,145 @@ body {
   max-height: 220px;
   overflow: auto;
 }
+
+.qm-conv-note {
+  margin: 8px 0 6px;
+  font-size: 11px;
+  color: var(--qm-text-muted);
+}
+
+.qm-conv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.qm-conv-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--qm-bg);
+  border: 1px solid var(--qm-border-soft);
+}
+
+.qm-conv-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.qm-conv-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--qm-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qm-conv-pct {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--qm-warn);
+  flex-shrink: 0;
+}
+
+.qm-conv-meta {
+  font-size: 10px;
+  color: var(--qm-text-muted);
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.qm-settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.qm-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.qm-settings-row label {
+  color: var(--qm-text-muted);
+  white-space: nowrap;
+}
+
+.qm-select,
+.qm-input {
+  background: var(--qm-bg);
+  color: var(--qm-text);
+  border: 1px solid var(--qm-border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.qm-select {
+  min-width: 140px;
+}
+
+.qm-slot-config-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--qm-text-muted);
+  margin-top: 4px;
+}
+
+.qm-slot-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.qm-slot-row {
+  display: grid;
+  grid-template-columns: 42px 1fr 76px;
+  gap: 6px;
+  align-items: center;
+  font-size: 11px;
+}
+
+.qm-slot-row-idx {
+  color: var(--qm-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.qm-slot-row .qm-select {
+  min-width: 0;
+  width: 100%;
+  font-size: 11px;
+}
+
+.qm-slot-row .qm-input {
+  min-width: 0;
+  width: 100%;
+  font-size: 11px;
+}
+
+.qm-settings-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.qm-settings-status {
+  margin-right: auto;
+  font-size: 11px;
+  color: var(--qm-ok);
+}

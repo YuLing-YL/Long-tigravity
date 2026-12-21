@@ -13,9 +13,20 @@ import {
 } from "@modelcontextprotocol/ext-apps/server";
 import { z } from "zod";
 import { createHistoryStore, getDemoHistory } from "./history-store.mjs";
-import { createQuotaProvider, formatQuotaSummaryText } from "./quota-provider.mjs";
+import {
+  mergeHudStateAsync,
+  readHudStateSync,
+  resolveEffectiveLocale,
+} from "./hud-state.mjs";
+import {
+  buildQuotaRecommendation,
+  createQuotaProvider,
+  formatQuotaSummaryText,
+  formatRelativeResetText,
+} from "./quota-provider.mjs";
 
 export const APP_URI = "ui://long-tigravity/app.html";
+const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.2.0";
 
 const execFileAsync = promisify(execFile);
 
@@ -67,6 +78,9 @@ export function resolveHudPaths(env = process.env, platform = process.platform) 
   const historyFile = env.QUOTA_HISTORY_FILE
     ? pathApi.resolve(env.QUOTA_HISTORY_FILE)
     : pathApi.resolve(pluginDataDir, "history.json");
+  const snapshotCacheFile = env.QUOTA_SNAPSHOT_CACHE_FILE
+    ? pathApi.resolve(env.QUOTA_SNAPSHOT_CACHE_FILE)
+    : pathApi.resolve(pluginDataDir, "last-snapshot.json");
 
   return {
     hudBin: resolveHudBinPath(env.QUOTA_HUD_BIN, baseDir, platform),
@@ -84,6 +98,7 @@ export function resolveHudPaths(env = process.env, platform = process.platform) 
     activityFile,
     stateFile,
     historyFile,
+    snapshotCacheFile,
     refreshSec:
       Number.isFinite(Number(env.QUOTA_HUD_REFRESH_SEC)) &&
       Number(env.QUOTA_HUD_REFRESH_SEC) >= 30
@@ -94,6 +109,11 @@ export function resolveHudPaths(env = process.env, platform = process.platform) 
       Number(env.QUOTA_HUD_WORKING_REFRESH_SEC) >= 10
         ? Math.floor(Number(env.QUOTA_HUD_WORKING_REFRESH_SEC))
         : 30,
+    bgRefreshSec:
+      Number.isFinite(Number(env.QUOTA_HUD_BG_REFRESH_SEC)) &&
+      Number(env.QUOTA_HUD_BG_REFRESH_SEC) >= 60
+        ? Math.floor(Number(env.QUOTA_HUD_BG_REFRESH_SEC))
+        : 900,
     targetBundleId: env.QUOTA_HUD_TARGET_BUNDLE_ID || "com.google.antigravity",
     targetProcessName: env.QUOTA_HUD_TARGET_PROCESS_NAME || "Antigravity",
   };
@@ -114,19 +134,12 @@ function writeAtomicSync(targetPath, content) {
   }
 }
 
-async function writeAtomicAsync(targetPath, content) {
-  const tmp = `${targetPath}.${process.pid}.tmp`;
-  await fs.writeFile(tmp, content, { mode: 0o600 });
-  try {
-    await fs.rename(tmp, targetPath);
-  } catch {
-    await fs.writeFile(targetPath, content, { mode: 0o600 });
-    try {
-      await fs.unlink(tmp);
-    } catch {
-      // Ignore cleanup failure
-    }
-  }
+async function writeDesiredHudState(stateFile, desiredOpen) {
+  await mergeHudStateAsync(stateFile, { desiredOpen: Boolean(desiredOpen) });
+}
+
+function readDesiredHudOpen(stateFile) {
+  return readHudStateSync(stateFile).desiredOpen === true;
 }
 
 function syncLsConnectionToActivityFile(activityFile) {
@@ -155,28 +168,6 @@ function syncLsConnectionToActivityFile(activityFile) {
     writeAtomicSync(activityFile, `${JSON.stringify(next)}\n`);
   } catch {
     // Best-effort connection sync
-  }
-}
-
-async function writeDesiredHudState(stateFile, desiredOpen) {
-  try {
-    await fs.mkdir(path.dirname(stateFile), { recursive: true });
-    await writeAtomicAsync(
-      stateFile,
-      `${JSON.stringify({ desiredOpen: Boolean(desiredOpen), updatedAt: new Date().toISOString() })}\n`,
-    );
-  } catch {
-    // Ignore transient disk write failures
-  }
-}
-
-function readDesiredHudOpen(stateFile) {
-  try {
-    const raw = fsSync.readFileSync(stateFile, "utf8");
-    const parsed = JSON.parse(raw);
-    return parsed?.desiredOpen === true;
-  } catch {
-    return false;
   }
 }
 
@@ -318,6 +309,7 @@ export async function startFloatingHud({
       stateFile,
       refreshSec,
       workingRefreshSec,
+      bgRefreshSec,
       targetBundleId,
       targetProcessName,
     } = paths;
@@ -383,6 +375,8 @@ export async function startFloatingHud({
             String(refreshSec),
             "--working-refresh-sec",
             String(workingRefreshSec),
+            "--bg-refresh-sec",
+            String(bgRefreshSec),
             "--target-bundle-id",
             targetBundleId,
             "--target-process-name",
@@ -578,12 +572,23 @@ async function readAppHtml() {
 
 export function createQuotaServer(options = {}) {
   const paths = resolveHudPaths();
-  const provider = options.provider || createQuotaProvider(options.providerOptions);
-  const historyStore = options.historyStore || createHistoryStore({ filePath: paths.historyFile });
+  const provider =
+    options.provider ||
+    createQuotaProvider({
+      snapshotCacheFile: paths.snapshotCacheFile,
+      getLowThreshold: () => readHudStateSync(paths.stateFile).lowThreshold,
+      ...(options.providerOptions || {}),
+    });
+  const historyStore =
+    options.historyStore ||
+    createHistoryStore({
+      filePath: paths.historyFile,
+      activityFilePath: paths.activityFile,
+    });
 
   const server = new McpServer({
     name: "long-tigravity",
-    version: "1.1.0",
+    version: APP_VERSION,
   });
 
   const quotaInputShape = {
@@ -600,6 +605,8 @@ export function createQuotaServer(options = {}) {
   async function handleQuotaTool(args = {}) {
     const forceRefresh = Boolean(args?.forceRefresh);
     const preview = Boolean(args?.preview);
+    const hudState = readHudStateSync(paths.stateFile);
+    const locale = resolveEffectiveLocale(hudState.locale);
     const snapshot = await provider.getQuota({ forceRefresh, preview });
 
     if (!preview && snapshot.status === "ok" && !snapshot.cached) {
@@ -607,19 +614,34 @@ export function createQuotaServer(options = {}) {
     }
 
     const history = preview
-      ? getDemoHistory()
-      : historyStore.getTrendSummary(snapshot.quotas);
+      ? getDemoHistory(Date.now(), locale)
+      : historyStore.getTrendSummary(snapshot.quotas, { locale });
+
+    const recommendation = buildQuotaRecommendation(
+      snapshot,
+      history,
+      hudState.lowThreshold,
+      locale,
+    );
 
     const enrichedSnapshot = {
       ...snapshot,
       history,
+      recommendation,
+      preferences: {
+        lowThreshold: hudState.lowThreshold,
+        displayMode: hudState.displayMode,
+        locale: hudState.locale,
+        effectiveLocale: locale,
+        gaugeSlots: hudState.gaugeSlots,
+      },
     };
 
     return {
       content: [
         {
           type: "text",
-          text: formatQuotaSummaryText(snapshot),
+          text: formatQuotaSummaryText(snapshot, { history, locale }),
         },
       ],
       structuredContent: enrichedSnapshot,
@@ -689,6 +711,146 @@ export function createQuotaServer(options = {}) {
       },
     },
     handleQuotaTool,
+  );
+
+  server.registerTool(
+    "get_quota_status",
+    {
+      title: "Get Quota Status (JSON)",
+      description:
+        "无界面轻量额度查询工具（仅供 Agent 在大任务前评估余量、消耗速率与是否建议切换模型）。",
+      inputSchema: {
+        forceRefresh: z
+          .boolean()
+          .optional()
+          .describe("是否绕过 30 秒缓存强制刷新（仍受最小冷却时间保护）"),
+      },
+      annotations: {
+        readOnlyHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (args = {}) => {
+      const hudState = readHudStateSync(paths.stateFile);
+      const locale = resolveEffectiveLocale(hudState.locale);
+      const snapshot = await provider.getQuota({
+        forceRefresh: Boolean(args?.forceRefresh),
+        preview: false,
+      });
+
+      if (snapshot.status === "ok" && !snapshot.cached) {
+        historyStore.recordSnapshot(snapshot);
+      }
+
+      const history = historyStore.getTrendSummary(snapshot.quotas, { locale });
+      const recommendation = buildQuotaRecommendation(
+        snapshot,
+        history,
+        hudState.lowThreshold,
+        locale,
+      );
+      const nowMs = Date.now();
+      const trendBuckets = history?.buckets || {};
+      const compactQuotas = (Array.isArray(snapshot.quotas) ? snapshot.quotas : []).map((q) => {
+        const trend = q?.id ? trendBuckets[q.id] : null;
+        return {
+          id: q.id,
+          group: q.group,
+          window: q.window || q.bucketName || null,
+          remainingPercent: q.remainingPercent,
+          status: q.status,
+          resetAt: q.resetAt || null,
+          resetIn: formatRelativeResetText(q.resetAt, q.remainingPercent, locale, nowMs),
+          burnRatePerHour: trend?.burnRatePerHour ?? null,
+          etaMinutes: trend?.etaMinutes ?? null,
+          etaText: trend?.etaText ?? null,
+          willExhaustBeforeReset: trend?.willExhaustBeforeReset ?? null,
+        };
+      });
+
+      const structured = {
+        status: snapshot.status,
+        checkedAt: snapshot.checkedAt,
+        cached: Boolean(snapshot.cached),
+        plan: snapshot.plan || null,
+        credits: snapshot.credits || null,
+        lowThreshold: hudState.lowThreshold,
+        quotas: compactQuotas,
+        topConversations: history?.topConversations || [],
+        recommendation,
+      };
+
+      const summaryText = `${formatQuotaSummaryText(snapshot, { history, locale, nowMs })}\n- ${locale === "en" ? "Recommendation" : "建议"} [${recommendation.level}]: ${recommendation.reason} ${recommendation.suggestedAction}`;
+      return {
+        content: [{ type: "text", text: summaryText }],
+        structuredContent: structured,
+      };
+    },
+  );
+
+  server.registerTool(
+    "update_hud_preferences",
+    {
+      title: "Update HUD Preferences",
+      description: "App 内部偏好同步工具（仅供 UI 视图调用，写入 hud-state.json 与悬浮窗同步）。",
+      inputSchema: {
+        locale: z.enum(["auto", "zh", "en"]).optional(),
+        lowThreshold: z.union([z.literal(10), z.literal(15), z.literal(20)]).optional(),
+        displayMode: z.enum(["pet", "both", "tray"]).optional(),
+        gaugeSlots: z
+          .array(
+            z.object({
+              bucketId: z.string(),
+              label: z.string().optional(),
+            }),
+          )
+          .length(4)
+          .nullable()
+          .optional(),
+      },
+      annotations: {
+        readOnlyHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      _meta: {
+        ui: { visibility: ["app"] },
+      },
+    },
+    async (args = {}) => {
+      const patch = {};
+      if (args.locale !== undefined) patch.locale = args.locale;
+      if (args.lowThreshold !== undefined) patch.lowThreshold = args.lowThreshold;
+      if (args.displayMode !== undefined) patch.displayMode = args.displayMode;
+      if (args.gaugeSlots !== undefined) {
+        patch.gaugeSlots =
+          args.gaugeSlots === null
+            ? null
+            : args.gaugeSlots.map((slot) => ({
+                bucketId: slot.bucketId || "auto",
+                label: slot.label || "",
+              }));
+      }
+      const next = await mergeHudStateAsync(paths.stateFile, patch);
+      const effectiveLocale = resolveEffectiveLocale(next.locale);
+      const preferences = {
+        lowThreshold: next.lowThreshold,
+        displayMode: next.displayMode,
+        locale: next.locale,
+        effectiveLocale,
+        gaugeSlots: next.gaugeSlots,
+      };
+      return {
+        content: [
+          {
+            type: "text",
+            text: effectiveLocale === "en" ? "Preferences saved." : "偏好设置已保存并与悬浮窗同步。",
+          },
+        ],
+        structuredContent: { ok: true, preferences },
+      };
+    },
   );
 
   server.registerTool(
@@ -797,14 +959,24 @@ const isEntrypoint =
 if (isEntrypoint) {
   if (process.argv.includes("--fetch-quota")) {
     const paths = resolveHudPaths();
-    const historyStore = createHistoryStore({ filePath: paths.historyFile });
-    createQuotaProvider({ cacheTtlMs: 0, minCooldownMs: 0 })
-      .getQuota({ forceRefresh: true })
+    const force = process.argv.includes("--force");
+    const hudState = readHudStateSync(paths.stateFile);
+    const locale = resolveEffectiveLocale(hudState.locale);
+    const historyStore = createHistoryStore({
+      filePath: paths.historyFile,
+      activityFilePath: paths.activityFile,
+    });
+    createQuotaProvider({
+      snapshotCacheFile: paths.snapshotCacheFile,
+      getLowThreshold: () => readHudStateSync(paths.stateFile).lowThreshold,
+    })
+      .getQuota({ forceRefresh: force })
       .then((snapshot) => {
-        if (snapshot.status === "ok") {
+        if (snapshot.status === "ok" && !snapshot.cached) {
           historyStore.recordSnapshot(snapshot);
         }
-        process.stdout.write(`${JSON.stringify(snapshot)}\n`);
+        const history = historyStore.getTrendSummary(snapshot.quotas, { locale });
+        process.stdout.write(`${JSON.stringify({ ...snapshot, history })}\n`);
         process.exit(0);
       })
       .catch((err) => {

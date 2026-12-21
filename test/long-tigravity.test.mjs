@@ -10,9 +10,18 @@ import { promisify } from "node:util";
 import {
   analyzeQuotaHistory,
   createHistoryStore,
+  formatEtaDuration,
   getDemoHistory,
+  isSameResetCycle,
 } from "../src/history-store.mjs";
 import {
+  mergeHudStateSync,
+  normalizeGaugeSlots,
+  readHudStateSync,
+  resolveEffectiveLocale,
+} from "../src/hud-state.mjs";
+import {
+  buildQuotaRecommendation,
   createQuotaProvider,
   findAgyBinary,
   formatQuotaSummaryText,
@@ -21,7 +30,10 @@ import {
 } from "../src/quota-provider.mjs";
 import {
   evaluateQuotaVisualState,
+  formatDeadCountdown,
   formatGaugeTooltip,
+  getSlotDefaults,
+  mapBucketsToFourGauges,
   mergeSnapshotWithFallback,
 } from "../src/hud/hud-core.mjs";
 import {
@@ -79,8 +91,13 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.equal(mcpConfig.mcpServers.quota.command, "node");
   assert.deepEqual(mcpConfig.mcpServers.quota.args, ["${PLUGIN_ROOT}/dist/server.cjs"]);
   assert.equal(mcpConfig.mcpServers.quota.env?.QUOTA_HUD_WORKING_REFRESH_SEC, "30");
+  assert.equal(mcpConfig.mcpServers.quota.env?.QUOTA_HUD_BG_REFRESH_SEC, "900");
   assert.equal(mcpConfig.mcpServers.quota.env?.QUOTA_HUD_STATE_FILE, "${PLUGIN_DATA}/hud-state.json");
   assert.equal(mcpConfig.mcpServers.quota.env?.QUOTA_HISTORY_FILE, "${PLUGIN_DATA}/history.json");
+  assert.equal(mcpConfig.mcpServers.quota.env?.QUOTA_SNAPSHOT_CACHE_FILE, "${PLUGIN_DATA}/last-snapshot.json");
+  const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
+  assert.equal(manifest.version, pkg.version);
+  assert.equal(manifest.version, "1.2.0");
 
   const hooksPath = path.join(pluginDir, "hooks.json");
   assert.ok(fs.existsSync(hooksPath), "Safe PreInvocation/Stop hooks.json must exist");
@@ -169,6 +186,8 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.match(hudHtml, /__setDemoWeak/);
   assert.match(hudHtml, /__setDemoDead/);
   assert.match(hudHtml, /__setLowThreshold/);
+  assert.match(hudHtml, /__setLocale/);
+  assert.match(hudHtml, /__setCustomSlots/);
   assert.match(hudHtml, /mergeSnapshotWithFallback/);
   assert.match(hudHtml, /idle_dance_1/);
   assert.match(hudHtml, /idle_zen/);
@@ -432,7 +451,7 @@ test("parseQuotaPayload falls back cleanly to plain-text parsing", () => {
 });
 
 test("createQuotaProvider handles missing CLI, caching, cooldown, and demo preview", async () => {
-  const missingProvider = createQuotaProvider({ findBinaryFn: () => null });
+  const missingProvider = createQuotaProvider({ findBinaryFn: () => null, snapshotCacheFile: null });
   const missingSnap = await missingProvider.getQuota();
   assert.equal(missingSnap.status, "cli_missing");
   assert.match(formatQuotaSummaryText(missingSnap), /未检测到本机 `agy` CLI/);
@@ -445,6 +464,7 @@ test("createQuotaProvider handles missing CLI, caching, cooldown, and demo previ
   let execCalls = 0;
   const cachedProvider = createQuotaProvider({
     findBinaryFn: () => "/usr/local/bin/agy",
+    snapshotCacheFile: null,
     nowFn: () => fakeTime,
     cacheTtlMs: 30_000,
     minCooldownMs: 10_000,
@@ -709,4 +729,339 @@ test("server.mjs filters HUD env allowlist and handles non-executable HUD binary
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
+});
+
+test("hud-state performs atomic read-merge-write without clobbering unrelated fields", () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "lt-state-test-"));
+  const stateFile = path.join(tempDir, "hud-state.json");
+  try {
+    mergeHudStateSync(stateFile, {
+      desiredOpen: true,
+      lowThreshold: 20,
+      displayMode: "both",
+      locale: "en",
+      gaugeSlots: [
+        { bucketId: "3p-5h", label: "Claude 5h" },
+        { bucketId: "auto", label: "" },
+        { bucketId: "auto", label: "" },
+        { bucketId: "auto", label: "" },
+      ],
+    });
+    // Subsequent desiredOpen update must preserve all other preferences
+    mergeHudStateSync(stateFile, { desiredOpen: false });
+    const loaded = readHudStateSync(stateFile);
+    assert.equal(loaded.desiredOpen, false);
+    assert.equal(loaded.lowThreshold, 20);
+    assert.equal(loaded.displayMode, "both");
+    assert.equal(loaded.locale, "en");
+    assert.equal(loaded.gaugeSlots[0].bucketId, "3p-5h");
+    assert.equal(loaded.gaugeSlots[0].label, "Claude 5h");
+
+    // Invalid inputs normalize cleanly
+    mergeHudStateSync(stateFile, { lowThreshold: 99, displayMode: "invalid", locale: "fr" });
+    const normalized = readHudStateSync(stateFile);
+    assert.equal(normalized.lowThreshold, 15);
+    assert.equal(normalized.displayMode, "pet");
+    assert.equal(normalized.locale, "auto");
+    assert.equal(normalizeGaugeSlots([{ bucketId: "a" }]), null);
+    assert.equal(resolveEffectiveLocale("auto", { LANG: "zh_CN.UTF-8" }), "zh");
+    assert.equal(resolveEffectiveLocale("auto", { LANG: "en_US.UTF-8" }), "en");
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("history-store handles resetAt tolerance, English ETA, and conversation drop attribution", () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "lt-hist-v12-"));
+  const histFile = path.join(tempDir, "history.json");
+  const actFile = path.join(tempDir, "activity.json");
+  let fakeNow = Date.parse("2026-12-20T12:00:00Z");
+
+  try {
+    assert.equal(isSameResetCycle("2026-12-20T15:00:00Z", "2026-12-20T15:02:30Z"), true);
+    assert.equal(isSameResetCycle("2026-12-20T15:00:00Z", "2026-12-20T16:30:00Z"), false);
+    assert.equal(formatEtaDuration(85, "en"), "~1h 25m left");
+
+    fs.writeFileSync(
+      actFile,
+      JSON.stringify({
+        active: { "conv-a": fakeNow - 60_000, "conv-b": fakeNow - 30_000 },
+        sessions: {
+          "conv-a": { title: "Session Alpha", startedAt: fakeNow - 60_000, lastSeenAt: fakeNow - 10_000 },
+          "conv-b": { title: "Session Beta", startedAt: fakeNow - 30_000, lastSeenAt: fakeNow - 5_000 },
+        },
+      }),
+    );
+
+    const store = createHistoryStore({
+      filePath: histFile,
+      activityFilePath: actFile,
+      nowFn: () => fakeNow,
+    });
+
+    store.recordSnapshot({
+      status: "ok",
+      quotas: [{ id: "gemini-5h", remainingPercent: 90, resetAt: "2026-12-20T17:00:00Z" }],
+    });
+
+    // 20 minutes later, resetAt drifted by 40s (still same cycle!), drop of 10% split 5% each across conv-a & conv-b
+    fakeNow += 20 * 60_000;
+    fs.writeFileSync(
+      actFile,
+      JSON.stringify({
+        active: { "conv-a": fakeNow - 60_000, "conv-b": fakeNow - 30_000 },
+        sessions: {
+          "conv-a": { title: "Session Alpha", startedAt: fakeNow - 60_000, lastSeenAt: fakeNow - 10_000 },
+          "conv-b": { title: "Session Beta", startedAt: fakeNow - 30_000, lastSeenAt: fakeNow - 5_000 },
+        },
+      }),
+    );
+    store.recordSnapshot({
+      status: "ok",
+      quotas: [{ id: "gemini-5h", remainingPercent: 80, resetAt: "2026-12-20T17:00:40Z" }],
+    });
+
+    const summary = store.getTrendSummary(
+      [{ id: "gemini-5h", remainingPercent: 80, resetAt: "2026-12-20T17:01:10Z" }],
+      { locale: "en" },
+    );
+    assert.equal(summary.buckets["gemini-5h"].points.length, 2);
+    assert.equal(summary.buckets["gemini-5h"].burnRatePerHour, 30);
+    assert.equal(summary.buckets["gemini-5h"].etaText, "~2h 40m left");
+    assert.equal(summary.topConversations.length, 2);
+    assert.equal(summary.topConversations[0].estimatedDropPct, 5);
+    assert.equal(summary.topConversations[1].estimatedDropPct, 5);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("quota-provider shares disk cache, tightens error classification, applies threshold, and recommends model switch", async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "lt-prov-v12-"));
+  const cacheFile = path.join(tempDir, "last-snapshot.json");
+  let fakeNow = Date.parse("2026-12-20T12:00:00Z");
+  let execCalls = 0;
+
+  try {
+    const providerA = createQuotaProvider({
+      findBinaryFn: () => "/usr/local/bin/agy",
+      snapshotCacheFile: cacheFile,
+      nowFn: () => fakeNow,
+      lowThreshold: 20,
+      execFileFn: async () => {
+        execCalls += 1;
+        return {
+          stdout: JSON.stringify({
+            plan: "Google AI Pro",
+            quotas: [
+              { id: "gemini-5h", group: "Gemini", window: "5h", remainingPercent: 18, resetAt: "2026-12-20T15:00:00Z" },
+              { id: "3p-5h", group: "Claude", window: "5h", remainingPercent: 82, resetAt: "2026-12-20T15:00:00Z" },
+            ],
+          }),
+          stderr: "",
+        };
+      },
+    });
+
+    const first = await providerA.getQuota();
+    assert.equal(execCalls, 1);
+    assert.equal(first.quotas[0].status, "critical"); // <= 20%
+
+    // Separate provider instance reuses shared last-snapshot.json without invoking CLI
+    fakeNow += 5_000;
+    const providerB = createQuotaProvider({
+      findBinaryFn: () => "/usr/local/bin/agy",
+      snapshotCacheFile: cacheFile,
+      nowFn: () => fakeNow,
+      lowThreshold: 10,
+      execFileFn: async () => {
+        execCalls += 1;
+        throw new Error("Should not hit CLI while shared disk cache is fresh");
+      },
+    });
+    const reused = await providerB.getQuota();
+    assert.equal(execCalls, 1);
+    assert.equal(reused.cached, true);
+    assert.equal(reused.quotas[0].status, "warning"); // recomputed with threshold=10
+
+    // Tightened error classification: "--json" or URL containing "login" must not misclassify
+    let errCalls = 0;
+    const errProvider = createQuotaProvider({
+      findBinaryFn: () => "/usr/local/bin/agy",
+      snapshotCacheFile: null,
+      execFileFn: async () => {
+        errCalls += 1;
+        const err = new Error("Request failed fetching https://example.com/login-info with --json output");
+        err.stderr = err.message;
+        throw err;
+      },
+    });
+    const errSnap = await errProvider.getQuota({ forceRefresh: true });
+    assert.equal(errCalls, 1); // Did not fall back to text flag mode
+    assert.equal(errSnap.status, "error"); // Did not misclassify as auth_required
+
+    // Summary formatting includes relative reset time & trend, and recommendation suggests switch_model
+    const history = {
+      buckets: {
+        "gemini-5h": { burnRatePerHour: 24, etaMinutes: 45, etaText: "~45m left", willExhaustBeforeReset: true },
+      },
+    };
+    const textEn = formatQuotaSummaryText(first, { history, locale: "en", nowMs: fakeNow });
+    assert.match(textEn, /resets in/);
+    assert.match(textEn, /-24%\/h/);
+    assert.match(textEn, /~45m left/);
+
+    const rec = buildQuotaRecommendation(first, history, 20, "en");
+    assert.equal(rec.level, "switch_model");
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("hud-core supports custom slot mapping, auto-fill for new groups, and English i18n", () => {
+  const quotas = [
+    { id: "gemini-5h", group: "Gemini", window: "5h", remainingPercent: 80, resetAt: "2026-12-20T15:00:00Z" },
+    { id: "extra-model-daily", group: "Imagen", window: "Daily", remainingPercent: 55, resetAt: "2026-12-21T00:00:00Z" },
+  ];
+  const mappedAuto = mapBucketsToFourGauges(quotas, getSlotDefaults("en"), null, "en");
+  assert.equal(mappedAuto[0].item.id, "gemini-5h");
+  // New group automatically fills an empty slot
+  assert.ok(mappedAuto.some((s) => s.item?.id === "extra-model-daily"));
+
+  const mappedCustom = mapBucketsToFourGauges(
+    quotas,
+    getSlotDefaults("en"),
+    [
+      { bucketId: "extra-model-daily", label: "IMG" },
+      { bucketId: "auto", label: "" },
+      { bucketId: "auto", label: "" },
+      { bucketId: "auto", label: "" },
+    ],
+    "en",
+  );
+  assert.equal(mappedCustom[0].item.id, "extra-model-daily");
+  assert.equal(mappedCustom[0].label, "IMG");
+
+  const tipEn = formatGaugeTooltip(mappedCustom[0], {
+    isStale: true,
+    lastErrorMessage: "timeout",
+    nowMs: Date.parse("2026-12-20T12:00:00Z"),
+    locale: "en",
+  });
+  assert.match(tipEn, /IMG · 55%/);
+  assert.match(tipEn, /Stale/);
+  assert.match(formatDeadCountdown("2026-12-20T13:05:10Z", Date.parse("2026-12-20T12:00:00Z"), "en"), /Resets in 1h05m10s/);
+});
+
+test("activity-hook records sessions metadata and MCP server exposes get_quota_status & update_hud_preferences", async () => {
+  const hookBin = path.join(pluginDir, "dist", "activity-hook.cjs");
+  const serverPath = path.join(pluginDir, "dist", "server.cjs");
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "lt-v12-int-"));
+  const actFile = path.join(tempDir, "activity.json");
+  const stateFile = path.join(tempDir, "hud-state.json");
+
+  await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [hookBin, "start"], {
+      env: { ...process.env, LONG_TIGRAVITY_ACTIVITY_FILE: actFile },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))));
+    child.on("error", reject);
+    child.stdin.end(JSON.stringify({ conversationId: "conv-meta", title: "My Test Chat", workspace: "/repo" }));
+  });
+  const act = JSON.parse(fs.readFileSync(actFile, "utf8"));
+  assert.equal(act.sessions?.["conv-meta"]?.title, "My Test Chat");
+  assert.equal(act.sessions?.["conv-meta"]?.workspace, "/repo");
+
+  const child = spawn(process.execPath, [serverPath], {
+    env: {
+      ...process.env,
+      HOME: "/nonexistent",
+      PLUGIN_DATA: tempDir,
+      LONG_TIGRAVITY_NO_AUTO_START: "1",
+      QUOTA_APP_HTML: path.join(pluginDir, "dist", "app.html"),
+      QUOTA_HUD_PID_FILE: path.join(tempDir, "hud.pid"),
+      QUOTA_HUD_ACTIVITY_FILE: actFile,
+      QUOTA_HUD_STATE_FILE: stateFile,
+      QUOTA_HISTORY_FILE: path.join(tempDir, "history.json"),
+      QUOTA_SNAPSHOT_CACHE_FILE: path.join(tempDir, "last-snapshot.json"),
+      AGY_BIN: "/nonexistent/path/agy",
+      PATH: "/usr/bin:/bin",
+    },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+
+  const pending = new Map();
+  let buf = "";
+  child.stdout.on("data", (chunk) => {
+    buf += chunk.toString("utf8");
+    let nl;
+    while ((nl = buf.indexOf("\n")) !== -1) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      if (msg.id !== undefined && pending.has(msg.id)) {
+        const { resolve, reject } = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) reject(new Error(JSON.stringify(msg.error)));
+        else resolve(msg.result);
+      }
+    }
+  });
+  let idSeq = 1;
+  const rpc = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = idSeq++;
+      const timer = setTimeout(() => reject(new Error(`Timeout: ${method}`)), 5000);
+      pending.set(id, {
+        resolve: (v) => { clearTimeout(timer); resolve(v); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    });
+
+  try {
+    const init = await rpc("initialize", {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "test", version: "1.0.0" },
+    });
+    assert.equal(init.serverInfo.version, "1.2.0");
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} })}\n`);
+
+    const list = await rpc("tools/list");
+    const names = new Set(list.tools.map((t) => t.name));
+    assert.ok(names.has("get_quota_status"));
+    assert.ok(names.has("update_hud_preferences"));
+
+    const upd = await rpc("tools/call", {
+      name: "update_hud_preferences",
+      arguments: { locale: "en", lowThreshold: 20, displayMode: "tray" },
+    });
+    assert.equal(upd.structuredContent.ok, true);
+    assert.equal(upd.structuredContent.preferences.locale, "en");
+    assert.equal(upd.structuredContent.preferences.lowThreshold, 20);
+    assert.equal(upd.structuredContent.preferences.displayMode, "tray");
+
+    const status = await rpc("tools/call", { name: "get_quota_status", arguments: {} });
+    assert.equal(status.structuredContent.lowThreshold, 20);
+    assert.ok(status.structuredContent.recommendation?.level);
+  } finally {
+    child.kill("SIGTERM");
+    try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test("Windows HUD C# source stays in sync with v1.2.0 features", () => {
+  const appCs = fs.readFileSync(path.join(rootDir, "src", "hud", "win", "App.xaml.cs"), "utf8");
+  const mainCs = fs.readFileSync(path.join(rootDir, "src", "hud", "win", "MainWindow.xaml.cs"), "utf8");
+  assert.match(appCs, /--bg-refresh-sec/);
+  assert.match(mainCs, /pageSize\\":50/);
+  assert.match(mainCs, /ContextMenuStrip/);
+  assert.match(mainCs, /_alertedBurnBuckets/);
+  assert.match(mainCs, /gaugeSlots/);
+  assert.match(mainCs, /__setLocale/);
+  assert.match(mainCs, /__setCustomSlots/);
+  assert.match(mainCs, /TruncateNotifyText/);
 });

@@ -100,6 +100,8 @@
         demoWeak: false,
         demoDead: false,
         demoDeadResetAt: null,
+        locale: "zh",
+        customSlots: null,
         lowThreshold: CORE.DEFAULT_LOW_THRESHOLD,
         isQuotaWeak: false,
         isQuotaDead: false,
@@ -143,7 +145,7 @@
       }
 
       function formatDeadCountdown(resetAt) {
-        return CORE.formatDeadCountdown(resetAt);
+        return CORE.formatDeadCountdown(resetAt, Date.now(), uiState.locale);
       }
 
       let deadCountdownTimer = null;
@@ -1105,6 +1107,7 @@
               lastGoodCheckedAt: uiState.lastGoodCheckedAt,
               lastErrorMessage: uiState.lastErrorMessage,
               credits: uiState.lastGoodCredits || uiState.snapshot?.credits || null,
+              locale: uiState.locale,
             });
             reportSize();
             return;
@@ -1113,15 +1116,25 @@
 
         if (uiState.cooldownSec > 0) {
           tooltipEl.hidden = false;
-          tooltipEl.textContent = `冷却保护 ${uiState.cooldownSec}s`;
+          tooltipEl.textContent =
+            uiState.locale === "en"
+              ? `Cooldown ${uiState.cooldownSec}s`
+              : `冷却保护 ${uiState.cooldownSec}s`;
           reportSize();
           return;
         }
 
         if (!uiState.hasValidSnapshot && uiState.snapshot && uiState.snapshot.status !== "ok" && !uiState.snapshot.isDemo) {
           tooltipEl.hidden = false;
-          tooltipEl.textContent =
-            uiState.snapshot.status === "auth_required" ? "请登录 agy" : "查询异常 · 右键刷新";
+          if (uiState.locale === "en") {
+            tooltipEl.textContent =
+              uiState.snapshot.status === "auth_required"
+                ? "Sign in to agy"
+                : "Error · Right-click to refresh";
+          } else {
+            tooltipEl.textContent =
+              uiState.snapshot.status === "auth_required" ? "请登录 agy" : "查询异常 · 右键刷新";
+          }
           reportSize();
           return;
         }
@@ -1156,7 +1169,15 @@
       function renderSnapshot(snap) {
         const isFirst = !uiState.hasReceivedFirstSnapshot;
         uiState.hasReceivedFirstSnapshot = true;
-        const merged = CORE.mergeSnapshotWithFallback(uiState, snap, uiState.lowThreshold, SLOT_DEFAULTS);
+        const defaults = CORE.getSlotDefaults(uiState.locale);
+        const merged = CORE.mergeSnapshotWithFallback(
+          uiState,
+          snap,
+          uiState.lowThreshold,
+          defaults,
+          uiState.customSlots,
+          uiState.locale,
+        );
         applyEvaluatedState(merged, !isFirst);
       }
 
@@ -1315,6 +1336,39 @@
           {
             snapshot: uiState.snapshot,
             slots: uiState.slots,
+            hasValidSnapshot: uiState.hasValidSnapshot,
+            isStale: uiState.isStale,
+            lastGoodCheckedAt: uiState.lastGoodCheckedAt,
+            lastGoodCredits: uiState.lastGoodCredits,
+            lastErrorMessage: uiState.lastErrorMessage,
+            ...evalState,
+          },
+          true,
+        );
+      };
+
+      window.__setLocale = function (locale) {
+        uiState.locale = locale === "en" ? "en" : "zh";
+        document.documentElement.lang = uiState.locale === "en" ? "en" : "zh-CN";
+        const defaults = CORE.getSlotDefaults(uiState.locale);
+        const quotas = Array.isArray(uiState.snapshot?.quotas) ? uiState.snapshot.quotas : [];
+        uiState.slots = CORE.mapBucketsToFourGauges(quotas, defaults, uiState.customSlots, uiState.locale);
+        if (!deadCountdownEl.hidden) {
+          deadCountdownEl.textContent = formatDeadCountdown(getActiveDeadResetAt());
+        }
+        renderTooltip();
+      };
+
+      window.__setCustomSlots = function (customSlots) {
+        uiState.customSlots = Array.isArray(customSlots) && customSlots.length === 4 ? customSlots : null;
+        const defaults = CORE.getSlotDefaults(uiState.locale);
+        const quotas = Array.isArray(uiState.snapshot?.quotas) ? uiState.snapshot.quotas : [];
+        const slots = CORE.mapBucketsToFourGauges(quotas, defaults, uiState.customSlots, uiState.locale);
+        const evalState = CORE.evaluateQuotaVisualState(slots, uiState.lowThreshold);
+        applyEvaluatedState(
+          {
+            snapshot: uiState.snapshot,
+            slots,
             hasValidSnapshot: uiState.hasValidSnapshot,
             isStale: uiState.isStale,
             lastGoodCheckedAt: uiState.lastGoodCheckedAt,

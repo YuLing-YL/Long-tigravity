@@ -21,7 +21,7 @@
 
 ## 3. 替换或重生成透明素材
 
-仓库已将所有原始参考图整理保存在 `src/hud/pet-raw/` 下，所有脚本全部使用仓库内相对路径，可离线可重复生成：
+仓库原图整理在本地 `src/hud/pet-raw/` 下（v1.2.0 起已移出 git 追踪并加入 `.gitignore` 以减小仓库体积），所有脚本均使用仓库内相对路径，可离线可重复生成：
 
 - `scripts/sprites/cutout-sprites.swift`：基于 Apple Vision 对基础站立/西装/打字原图抠图，并从三视图切出侧身过渡图
 - `scripts/sprites/fix-typing-hands.swift`：修补打字第二帧的远侧手落键贴合

@@ -132,9 +132,94 @@ function pickFirstNumber(obj, keys) {
 
 function deriveStatusFromPercent(percent, lowThreshold = DEFAULT_LOW_QUOTA_THRESHOLD) {
   if (percent === null || percent === undefined) return "unknown";
-  if (percent <= lowThreshold) return "critical";
-  if (percent <= 30) return "warning";
+  const threshold = Number.isFinite(Number(lowThreshold)) ? Number(lowThreshold) : DEFAULT_LOW_QUOTA_THRESHOLD;
+  const warningThreshold = Math.max(30, threshold + 15);
+  if (percent <= threshold) return "critical";
+  if (percent <= warningThreshold) return "warning";
   return "ok";
+}
+
+function applyLowThresholdToSnapshot(snapshot, lowThreshold) {
+  if (!snapshot || !Array.isArray(snapshot.quotas)) return snapshot;
+  const nextQuotas = snapshot.quotas.map((item) => ({
+    ...item,
+    status: deriveStatusFromPercent(item?.remainingPercent, lowThreshold),
+  }));
+  return {
+    ...snapshot,
+    quotas: nextQuotas,
+  };
+}
+
+function writeJsonAtomicSync(targetPath, payload) {
+  if (!targetPath) return;
+  try {
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    const content = `${JSON.stringify(payload)}\n`;
+    const tmp = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, content, { mode: 0o600 });
+    try {
+      fs.renameSync(tmp, targetPath);
+    } catch {
+      fs.writeFileSync(targetPath, content, { mode: 0o600 });
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+  } catch {
+    // Best-effort cache write
+  }
+}
+
+function readSnapshotCacheSync(cacheFile) {
+  if (!cacheFile) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      parsed.status === "ok" &&
+      !parsed.isDemo &&
+      Array.isArray(parsed.quotas) &&
+      parsed.quotas.length > 0 &&
+      typeof parsed.checkedAt === "string"
+    ) {
+      const checkedAtMs = Date.parse(parsed.checkedAt);
+      if (Number.isFinite(checkedAtMs)) {
+        return { snapshot: parsed, checkedAtMs };
+      }
+    }
+  } catch {
+    // Missing or invalid cache file
+  }
+  return null;
+}
+
+export function formatRelativeResetText(resetAt, remainingPercent, locale = "zh", nowMs = Date.now()) {
+  const isEn = locale === "en";
+  if (!resetAt) {
+    if (remainingPercent === 100) return isEn ? "Full" : "满额未消耗";
+    return isEn ? "Reset unknown" : "重置未知";
+  }
+  const targetMs = Date.parse(resetAt);
+  if (!Number.isFinite(targetMs)) {
+    return isEn ? `Resets: ${resetAt}` : `重置: ${resetAt}`;
+  }
+  const diffMs = targetMs - nowMs;
+  if (diffMs <= 0) {
+    return isEn ? "Resetting soon" : "即将重置";
+  }
+  const totalMin = Math.floor(diffMs / 60000);
+  const days = Math.floor(totalMin / (24 * 60));
+  const hours = Math.floor((totalMin % (24 * 60)) / 60);
+  const mins = totalMin % 60;
+  let rel;
+  if (days > 0) rel = `${days}d${hours}h`;
+  else if (hours > 0) rel = `${hours}h${mins}m`;
+  else rel = `${mins}m`;
+  return isEn ? `resets in ${rel}` : `${rel} 后重置`;
 }
 
 function extractRemainingPercent(item) {
@@ -216,7 +301,7 @@ function normalizeResetAt(value) {
   return isEpochZeroReset(trimmed) ? null : trimmed;
 }
 
-function normalizeQuotaItem(item, index) {
+function normalizeQuotaItem(item, index, lowThreshold = DEFAULT_LOW_QUOTA_THRESHOLD) {
   if (!item || typeof item !== "object") return null;
 
   const group =
@@ -292,11 +377,11 @@ function normalizeQuotaItem(item, index) {
     remainingPercent,
     remainingText,
     resetAt,
-    status: deriveStatusFromPercent(remainingPercent),
+    status: deriveStatusFromPercent(remainingPercent, lowThreshold),
   };
 }
 
-function extractGroupedBuckets(rootObj, commandData) {
+function extractGroupedBuckets(rootObj, commandData, lowThreshold = DEFAULT_LOW_QUOTA_THRESHOLD) {
   const candidateGroups = [commandData?.groups, rootObj?.groups].find(
     (groups) => Array.isArray(groups) && groups.some((g) => Array.isArray(g?.buckets)),
   );
@@ -342,7 +427,7 @@ function extractGroupedBuckets(rootObj, commandData) {
         remainingPercent,
         remainingText: null,
         resetAt: normalizeResetAt(rawResetAt),
-        status: deriveStatusFromPercent(remainingPercent),
+        status: deriveStatusFromPercent(remainingPercent, lowThreshold),
       });
     }
   }
@@ -445,7 +530,7 @@ function extractItemsArray(parsed) {
   return [];
 }
 
-function parsePlainTextUsage(rawText) {
+function parsePlainTextUsage(rawText, lowThreshold = DEFAULT_LOW_QUOTA_THRESHOLD) {
   const cleaned = stripAnsi(rawText);
   const lines = cleaned.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const quotas = [];
@@ -501,7 +586,7 @@ function parsePlainTextUsage(rawText) {
       remainingPercent,
       remainingText: null,
       resetAt: resetMatch ? resetMatch[1].trim() : null,
-      status: deriveStatusFromPercent(remainingPercent),
+      status: deriveStatusFromPercent(remainingPercent, lowThreshold),
     });
   }
 
@@ -517,7 +602,11 @@ function parsePlainTextUsage(rawText) {
  * Safely parse raw JSON or plain-text output from `agy usage`.
  * Never throws; always returns a normalized object with null fallbacks.
  */
-export function parseQuotaPayload(rawOutput, formatHint = "auto") {
+export function parseQuotaPayload(
+  rawOutput,
+  formatHint = "auto",
+  { lowThreshold = DEFAULT_LOW_QUOTA_THRESHOLD } = {},
+) {
   const cleaned = stripAnsi(rawOutput);
   if (!cleaned) {
     return {
@@ -547,11 +636,11 @@ export function parseQuotaPayload(rawOutput, formatHint = "auto") {
             ? rootObj.usage
             : rootObj);
 
-      let quotas = extractGroupedBuckets(rootObj, commandData);
+      let quotas = extractGroupedBuckets(rootObj, commandData, lowThreshold);
       if (quotas.length === 0) {
         const rawItems = extractItemsArray(parsed);
         quotas = rawItems
-          .map((item, idx) => normalizeQuotaItem(item, idx))
+          .map((item, idx) => normalizeQuotaItem(item, idx, lowThreshold))
           .filter(Boolean);
       }
 
@@ -563,7 +652,7 @@ export function parseQuotaPayload(rawOutput, formatHint = "auto") {
         extractCredits(rootObj) || extractCredits(nestedRoot) || extractCredits(commandData);
 
       if (quotas.length === 0 && typeof rootObj.response === "string" && rootObj.response.trim()) {
-        const responseFallback = parsePlainTextUsage(rootObj.response);
+        const responseFallback = parsePlainTextUsage(rootObj.response, lowThreshold);
         if (responseFallback.quotas.length > 0 || responseFallback.credits || responseFallback.plan) {
           return {
             format: "json",
@@ -585,7 +674,7 @@ export function parseQuotaPayload(rawOutput, formatHint = "auto") {
     }
   }
 
-  const textResult = parsePlainTextUsage(cleaned);
+  const textResult = parsePlainTextUsage(cleaned, lowThreshold);
   return {
     format: "text",
     ...textResult,
@@ -674,14 +763,22 @@ function classifyCliError(combinedText) {
   ) {
     return "api_key_mode";
   }
-  if (
-    lower.includes("not authenticated") ||
-    lower.includes("sign in") ||
-    lower.includes("login") ||
-    lower.includes("unauthorized") ||
-    lower.includes("no saved session") ||
-    lower.includes("authenticate")
-  ) {
+  const authPhrases = [
+    "not authenticated",
+    "not logged in",
+    "please log in",
+    "please login",
+    "please sign in",
+    "sign in required",
+    "login required",
+    "unauthorized",
+    "no saved session",
+    "session expired",
+    "authentication required",
+    "authentication failed",
+    "run `agy` to sign in",
+  ];
+  if (authPhrases.some((phrase) => lower.includes(phrase))) {
     return "auth_required";
   }
   return "error";
@@ -689,23 +786,49 @@ function classifyCliError(combinedText) {
 
 function isUnknownFlagError(combinedText) {
   const lower = combinedText.toLowerCase();
-  return (
-    lower.includes("unknown flag") ||
-    lower.includes("unknown option") ||
-    lower.includes("unrecognized option") ||
-    lower.includes("unexpected argument") ||
-    lower.includes("--json")
-  );
+  const flagPhrases = [
+    "unknown flag",
+    "unknown option",
+    "unrecognized option",
+    "unexpected argument",
+    "flag provided but not defined",
+    "invalid option",
+    "does not take any arguments",
+  ];
+  return flagPhrases.some((phrase) => lower.includes(phrase));
+}
+
+function defaultSnapshotCacheFile(env = process.env) {
+  if (env.QUOTA_SNAPSHOT_CACHE_FILE) {
+    return path.resolve(env.QUOTA_SNAPSHOT_CACHE_FILE);
+  }
+  const pluginDataDir = env.PLUGIN_DATA
+    ? path.resolve(env.PLUGIN_DATA)
+    : path.resolve(env.USERPROFILE || env.HOME || os.homedir(), ".gemini", "antigravity", "plugin_data", "long-tigravity");
+  return path.resolve(pluginDataDir, "last-snapshot.json");
 }
 
 /**
- * Create an on-demand quota provider with response caching and cooldown throttling.
+ * Create an on-demand quota provider with response caching, shared disk cache, and cooldown throttling.
  */
 export function createQuotaProvider(options = {}) {
   const execFileFn = options.execFileFn || execFileAsync;
   const findBinaryFn = options.findBinaryFn || findAgyBinary;
   const nowFn = options.nowFn || (() => Date.now());
   const env = options.env || process.env;
+  const snapshotCacheFile =
+    options.snapshotCacheFile === null
+      ? null
+      : options.snapshotCacheFile
+        ? path.resolve(options.snapshotCacheFile)
+        : defaultSnapshotCacheFile(env);
+  const getLowThreshold =
+    typeof options.getLowThreshold === "function"
+      ? options.getLowThreshold
+      : () =>
+          Number.isFinite(Number(options.lowThreshold))
+            ? Number(options.lowThreshold)
+            : DEFAULT_LOW_QUOTA_THRESHOLD;
 
   const envTtl = Number(env.QUOTA_CACHE_TTL_SEC);
   const envCooldown = Number(env.QUOTA_MIN_COOLDOWN_SEC);
@@ -846,7 +969,10 @@ export function createQuotaProvider(options = {}) {
       });
     }
 
-    const parsed = parseQuotaPayload(cliResult.stdout || cliResult.stderr, cliResult.formatHint);
+    const lowThreshold = getLowThreshold();
+    const parsed = parseQuotaPayload(cliResult.stdout || cliResult.stderr, cliResult.formatHint, {
+      lowThreshold,
+    });
     const hasUsefulData =
       parsed.quotas.length > 0 || parsed.credits !== null || Boolean(parsed.plan);
 
@@ -888,27 +1014,49 @@ export function createQuotaProvider(options = {}) {
       }
 
       const now = nowFn();
-      if (cachedSnapshot) {
-        const ageMs = Math.max(0, now - cachedAtMs);
-        if (!forceRefresh && ageMs < cacheTtlMs) {
-          return {
-            ...cachedSnapshot,
-            cached: true,
-            throttled: false,
-            cacheAgeSec: Math.floor(ageMs / 1000),
-            cooldownRemainingSec: 0,
-          };
+      const lowThreshold = getLowThreshold();
+
+      // Check in-memory cache first, then shared cross-process snapshot cache file
+      let candidateSnap = cachedSnapshot;
+      let candidateAtMs = cachedAtMs;
+      if (snapshotCacheFile && (!candidateSnap || candidateSnap.status !== "ok")) {
+        const diskCache = readSnapshotCacheSync(snapshotCacheFile);
+        if (diskCache && (!candidateSnap || diskCache.checkedAtMs >= candidateAtMs)) {
+          candidateSnap = diskCache.snapshot;
+          candidateAtMs = diskCache.checkedAtMs;
         }
-        if (forceRefresh && ageMs < minCooldownMs) {
-          const remainingSec = Math.max(1, Math.ceil((minCooldownMs - ageMs) / 1000));
-          return {
-            ...cachedSnapshot,
-            cached: true,
-            throttled: true,
-            cacheAgeSec: Math.floor(ageMs / 1000),
-            cooldownRemainingSec: remainingSec,
-            message: `刷新过于频繁，已返回缓存数据（冷却保护剩余 ${remainingSec} 秒，避免高频请求）。`,
-          };
+      } else if (snapshotCacheFile && candidateSnap) {
+        const diskCache = readSnapshotCacheSync(snapshotCacheFile);
+        if (diskCache && diskCache.checkedAtMs > candidateAtMs) {
+          candidateSnap = diskCache.snapshot;
+          candidateAtMs = diskCache.checkedAtMs;
+        }
+      }
+
+      if (candidateSnap) {
+        const rawAgeMs = now - candidateAtMs;
+        if (rawAgeMs >= -60_000) {
+          const ageMs = Math.max(0, rawAgeMs);
+          if (!forceRefresh && ageMs < cacheTtlMs) {
+            return {
+              ...applyLowThresholdToSnapshot(candidateSnap, lowThreshold),
+              cached: true,
+              throttled: false,
+              cacheAgeSec: Math.floor(ageMs / 1000),
+              cooldownRemainingSec: 0,
+            };
+          }
+          if (forceRefresh && ageMs < minCooldownMs) {
+            const remainingSec = Math.max(1, Math.ceil((minCooldownMs - ageMs) / 1000));
+            return {
+              ...applyLowThresholdToSnapshot(candidateSnap, lowThreshold),
+              cached: true,
+              throttled: true,
+              cacheAgeSec: Math.floor(ageMs / 1000),
+              cooldownRemainingSec: remainingSec,
+              message: `刷新过于频繁，已返回缓存数据（冷却保护剩余 ${remainingSec} 秒，避免高频请求）。`,
+            };
+          }
         }
       }
 
@@ -917,6 +1065,9 @@ export function createQuotaProvider(options = {}) {
           const snapshot = await fetchFreshSnapshot();
           cachedSnapshot = snapshot;
           cachedAtMs = nowFn();
+          if (snapshot.status === "ok" && !snapshot.isDemo && snapshotCacheFile) {
+            writeJsonAtomicSync(snapshotCacheFile, snapshot);
+          }
           return snapshot;
         })().finally(() => {
           inFlight = null;
@@ -929,46 +1080,159 @@ export function createQuotaProvider(options = {}) {
 }
 
 /**
+ * Build a concise recommendation for agents deciding whether to continue, conserve, or switch models.
+ */
+export function buildQuotaRecommendation(
+  snapshot,
+  history = null,
+  lowThreshold = DEFAULT_LOW_QUOTA_THRESHOLD,
+  locale = "zh",
+) {
+  const isEn = locale === "en";
+  const threshold = Number.isFinite(Number(lowThreshold)) ? Number(lowThreshold) : DEFAULT_LOW_QUOTA_THRESHOLD;
+  const quotas = Array.isArray(snapshot?.quotas) ? snapshot.quotas : [];
+  if (!snapshot || (snapshot.status !== "ok" && !snapshot.isDemo) || quotas.length === 0) {
+    return {
+      level: "unknown",
+      reason: isEn ? "No live quota data available." : "暂无可用实时额度数据。",
+      suggestedAction: isEn ? "Check agy CLI login/status before running heavy tasks." : "请先确认 agy CLI 状态后再启动大型任务。",
+    };
+  }
+
+  const findBucket = (id, groupRe, winRe) =>
+    quotas.find((q) => q.id === id) ||
+    quotas.find((q) => groupRe.test(String(q.group || "")) && winRe.test(String(q.window || q.bucketName || ""))) ||
+    null;
+
+  const g5h = findBucket("gemini-5h", /gemini/i, /5h|five\s*hour/i);
+  const gw = findBucket("gemini-weekly", /gemini/i, /week/i);
+  const c5h = findBucket("3p-5h", /claude|gpt|partner|3p/i, /5h|five\s*hour/i);
+  const cw = findBucket("3p-weekly", /claude|gpt|partner|3p/i, /week/i);
+
+  const geminiMin = [g5h, gw]
+    .map((b) => (typeof b?.remainingPercent === "number" ? b.remainingPercent : null))
+    .filter((v) => v !== null);
+  const partnerMin = [c5h, cw]
+    .map((b) => (typeof b?.remainingPercent === "number" ? b.remainingPercent : null))
+    .filter((v) => v !== null);
+
+  const lowGemini = geminiMin.length > 0 ? Math.min(...geminiMin) : null;
+  const lowPartner = partnerMin.length > 0 ? Math.min(...partnerMin) : null;
+
+  if (lowGemini !== null && lowGemini <= threshold && lowPartner !== null && lowPartner > threshold + 15) {
+    const label = lowGemini <= 0 ? (isEn ? "exhausted (0%)" : "已耗尽 (0%)") : `${lowGemini}%`;
+    return {
+      level: "switch_model",
+      reason: isEn
+        ? `Gemini quota is low (${label}) while Claude/GPT still has ${lowPartner}%+ remaining.`
+        : `Gemini 额度偏低（${label}），而 Claude/GPT 仍有 ${lowPartner}%+ 余量。`,
+      suggestedAction: isEn
+        ? "Switch to Claude / Partner models for heavy tasks until Gemini resets."
+        : "建议将大任务切换至 Claude / Partner 模型，等待 Gemini 重置。",
+    };
+  }
+
+  const trendBuckets = history?.buckets || {};
+  const fastBurn = quotas.find((q) => {
+    const tr = q?.id ? trendBuckets[q.id] : null;
+    return (
+      tr &&
+      tr.willExhaustBeforeReset === true &&
+      typeof tr.etaMinutes === "number" &&
+      tr.etaMinutes <= 60 &&
+      typeof q.remainingPercent === "number" &&
+      q.remainingPercent > 0
+    );
+  });
+
+  if (fastBurn) {
+    const tr = trendBuckets[fastBurn.id];
+    const name = `${fastBurn.group}${fastBurn.window ? ` (${fastBurn.window})` : ""}`;
+    return {
+      level: "conserve",
+      reason: isEn
+        ? `${name} is burning rapidly (-${tr.burnRatePerHour}%/h, ${tr.etaText}).`
+        : `${name} 消耗较快（-${tr.burnRatePerHour}%/h，${tr.etaText}）。`,
+      suggestedAction: isEn
+        ? "Keep tasks focused or switch to a lighter/alternate model."
+        : "建议控制并发或切换到更轻量/有余量的模型。",
+    };
+  }
+
+  const anyLow = quotas.find(
+    (q) => typeof q?.remainingPercent === "number" && q.remainingPercent <= threshold,
+  );
+  if (anyLow) {
+    const name = `${anyLow.group}${anyLow.window ? ` (${anyLow.window})` : ""}`;
+    return {
+      level: "conserve",
+      reason: isEn
+        ? `${name} is at ${anyLow.remainingPercent}% (≤ ${threshold}% threshold).`
+        : `${name} 仅剩 ${anyLow.remainingPercent}%（≤ 预警阈值 ${threshold}%）。`,
+      suggestedAction: isEn
+        ? "Conserve quota or consider switching to a model group with more headroom."
+        : "建议节省用量或优先使用余量更充裕的模型分组。",
+    };
+  }
+
+  return {
+    level: "ok",
+    reason: isEn ? "All model quotas are healthy." : "当前各模型额度充足。",
+    suggestedAction: isEn ? "Proceed normally." : "可正常执行任务。",
+  };
+}
+
+/**
  * Format a quota snapshot into concise Markdown/plain text for the model and CLI clients.
  */
-export function formatQuotaSummaryText(snapshot) {
-  if (!snapshot) return "无法获取额度状态。";
+export function formatQuotaSummaryText(
+  snapshot,
+  { history = null, locale = "zh", nowMs = Date.now() } = {},
+) {
+  const isEn = locale === "en";
+  if (!snapshot) return isEn ? "Unable to retrieve quota status." : "无法获取额度状态。";
 
   const lines = [];
   const headerTag = snapshot.isDemo
-    ? "[示例预览]"
+    ? isEn ? "[Demo Preview]" : "[示例预览]"
     : snapshot.throttled
-      ? `[冷却缓存 · ${snapshot.cooldownRemainingSec}s]`
+      ? isEn ? `[Cooldown · ${snapshot.cooldownRemainingSec}s]` : `[冷却缓存 · ${snapshot.cooldownRemainingSec}s]`
       : snapshot.cached
-        ? `[缓存 · ${snapshot.cacheAgeSec}s 前]`
-        : "[实时查询]";
+        ? isEn ? `[Cached · ${snapshot.cacheAgeSec}s ago]` : `[缓存 · ${snapshot.cacheAgeSec}s 前]`
+        : isEn ? "[Live]" : "[实时查询]";
 
-  lines.push(`Antigravity 额度状态 ${headerTag}`);
-  if (snapshot.plan) lines.push(`- 订阅方案: ${snapshot.plan}`);
+  lines.push(isEn ? `Antigravity Quota Status ${headerTag}` : `Antigravity 额度状态 ${headerTag}`);
+  if (snapshot.plan) lines.push(isEn ? `- Plan: ${snapshot.plan}` : `- 订阅方案: ${snapshot.plan}`);
   if (snapshot.credits && snapshot.credits.remaining !== null) {
     const creditDetail =
       snapshot.credits.total !== null
         ? `${snapshot.credits.remaining} / ${snapshot.credits.total}`
         : String(snapshot.credits.remaining);
-    lines.push(`- AI Credits 剩余: ${creditDetail}`);
+    lines.push(isEn ? `- AI Credits remaining: ${creditDetail}` : `- AI Credits 剩余: ${creditDetail}`);
   }
 
   if (Array.isArray(snapshot.quotas) && snapshot.quotas.length > 0) {
-    lines.push("- 模型额度:");
+    lines.push(isEn ? "- Model quotas:" : "- 模型额度:");
+    const trendBuckets = history?.buckets || {};
     for (const item of snapshot.quotas) {
-      const pct = item.remainingPercent !== null ? `${item.remainingPercent}%` : item.remainingText || "未知";
+      const pct = item.remainingPercent !== null ? `${item.remainingPercent}%` : item.remainingText || (isEn ? "Unknown" : "未知");
       const win = item.window ? ` (${item.window})` : "";
-      const reset = item.resetAt
-        ? ` · 重置: ${item.resetAt}`
-        : item.remainingPercent === 100
-          ? " · 满额未消耗"
+      const resetText = formatRelativeResetText(item.resetAt, item.remainingPercent, locale, nowMs);
+      const trend = item.id ? trendBuckets[item.id] : null;
+      const trendPart =
+        trend && trend.burnRatePerHour && trend.etaText
+          ? ` · -${trend.burnRatePerHour}%/h · ${trend.etaText}`
           : "";
-      lines.push(`  - ${item.group}${win}: 剩余 ${pct}${reset}`);
+      lines.push(
+        isEn
+          ? `  - ${item.group}${win}: ${pct} left · ${resetText}${trendPart}`
+          : `  - ${item.group}${win}: 剩余 ${pct} · ${resetText}${trendPart}`,
+      );
     }
   }
 
   if (snapshot.message) {
-    lines.push(`- 说明: ${snapshot.message}`);
+    lines.push(isEn ? `- Note: ${snapshot.message}` : `- 说明: ${snapshot.message}`);
   }
   if (Array.isArray(snapshot.hints) && snapshot.hints.length > 0) {
     for (const hint of snapshot.hints) {
@@ -976,7 +1240,7 @@ export function formatQuotaSummaryText(snapshot) {
     }
   }
   if (snapshot.errorDetail) {
-    lines.push(`- 详情: ${snapshot.errorDetail}`);
+    lines.push(isEn ? `- Detail: ${snapshot.errorDetail}` : `- 详情: ${snapshot.errorDetail}`);
   }
 
   return lines.join("\n");

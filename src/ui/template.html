@@ -20,6 +20,7 @@
       </div>
       <div class="qm-actions">
         <span id="qm-status-badge" class="qm-badge qm-badge--neutral">准备就绪</span>
+        <button id="qm-lang-btn" type="button" class="qm-btn qm-btn--ghost qm-btn--xs" title="Switch language">EN</button>
         <button id="qm-demo-btn" type="button" class="qm-btn qm-btn--ghost">示例预览</button>
         <button id="qm-refresh-btn" type="button" class="qm-btn qm-btn--primary">刷新</button>
       </div>
@@ -27,15 +28,15 @@
 
     <section id="qm-summary" class="qm-summary" hidden>
       <div class="qm-stat-card">
-        <span class="qm-stat-label">订阅方案 / Plan</span>
+        <span id="qm-plan-label" class="qm-stat-label">订阅方案 / Plan</span>
         <strong id="qm-plan-value" class="qm-stat-value">—</strong>
       </div>
       <div class="qm-stat-card">
-        <span class="qm-stat-label">AI Credits 余额</span>
+        <span id="qm-credits-label" class="qm-stat-label">AI Credits 余额</span>
         <strong id="qm-credits-value" class="qm-stat-value">—</strong>
       </div>
       <div class="qm-stat-card">
-        <span class="qm-stat-label">最近更新</span>
+        <span id="qm-checked-label" class="qm-stat-label">最近更新</span>
         <strong id="qm-checked-value" class="qm-stat-value">—</strong>
       </div>
     </section>
@@ -44,7 +45,7 @@
 
     <div id="qm-trend-bar" class="qm-trend-bar" hidden>
       <div class="qm-seg-group" role="group" aria-label="趋势时间范围">
-        <span class="qm-trend-label">趋势</span>
+        <span id="qm-trend-label" class="qm-trend-label">趋势</span>
         <button id="qm-range-24h" type="button" class="qm-seg-btn is-active" data-range="24h">24h</button>
         <button id="qm-range-7d" type="button" class="qm-seg-btn" data-range="7d">7d</button>
       </div>
@@ -58,8 +59,43 @@
       <div class="qm-loading">正在等待额度数据...</div>
     </main>
 
+    <details id="qm-conv-details" class="qm-details" hidden>
+      <summary id="qm-conv-summary">近 7 天会话消耗估算排行（Top 5）</summary>
+      <p id="qm-conv-note" class="qm-conv-note">多会话并发时按活跃会话数均摊估算。</p>
+      <div id="qm-conv-list" class="qm-conv-list"></div>
+    </details>
+
+    <details id="qm-hud-settings" class="qm-details">
+      <summary id="qm-settings-summary">悬浮窗设置与圆环槽位配置</summary>
+      <div class="qm-settings-body">
+        <div class="qm-settings-row">
+          <label id="qm-threshold-label" for="qm-threshold-select">预警阈值</label>
+          <select id="qm-threshold-select" class="qm-select">
+            <option value="10">≤ 10%</option>
+            <option value="15">≤ 15%</option>
+            <option value="20">≤ 20%</option>
+          </select>
+        </div>
+        <div class="qm-settings-row">
+          <label id="qm-mode-label" for="qm-mode-select">显示模式</label>
+          <select id="qm-mode-select" class="qm-select">
+            <option value="pet">桌宠悬浮</option>
+            <option value="both">桌宠 + 菜单栏</option>
+            <option value="tray">仅菜单栏精简</option>
+          </select>
+        </div>
+        <div id="qm-slot-config-title" class="qm-slot-config-title">圆环槽位映射</div>
+        <div id="qm-slot-rows" class="qm-slot-rows"></div>
+        <div class="qm-settings-actions">
+          <span id="qm-settings-status" class="qm-settings-status"></span>
+          <button id="qm-settings-reset" type="button" class="qm-btn qm-btn--ghost qm-btn--xs">恢复默认</button>
+          <button id="qm-settings-save" type="button" class="qm-btn qm-btn--primary qm-btn--xs">保存设置</button>
+        </div>
+      </div>
+    </details>
+
     <details id="qm-raw-details" class="qm-details" hidden>
-      <summary>原始输出 / 诊断信息</summary>
+      <summary id="qm-raw-summary">原始输出 / 诊断信息</summary>
       <pre id="qm-raw-pre" class="qm-raw-pre"></pre>
     </details>
   </div>

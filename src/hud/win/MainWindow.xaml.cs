@@ -47,6 +47,7 @@ public partial class MainWindow : Window
     private readonly string _prefsPath;
     private readonly HudPrefs _prefs;
     private readonly HashSet<string> _alertedLowBuckets = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _alertedBurnBuckets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, double> _lastBucketPercents = new(StringComparer.Ordinal);
 
     private readonly DispatcherTimer _refreshTimer;
@@ -56,6 +57,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _dragTimer;
 
     private Forms.NotifyIcon? _notifyIcon;
+    private Forms.ContextMenuStrip? _trayMenu;
     private bool _webViewReady;
     private bool _isPinned;
     private bool _isDemoWorking;
@@ -65,8 +67,13 @@ public partial class MainWindow : Window
     private bool _notificationsEnabled = true;
     private double _hudScale = 1.0;
     private int _lowThreshold = 15;
+    private string _displayMode = "pet";
+    private string _localePref = "auto";
+    private string _gaugeSlotsJson = "null";
+    private DateTime? _lastStateFileWriteUtc;
     private string _lastQuotaStatus = "init";
-    private string _lastQuotaSummary = "暂无";
+    private string _lastQuotaSummary = "N/A";
+    private string _lastCompactStatusText = "Long-tigravity";
 
     private bool _isFetching;
     private bool _isPollingActivity;
@@ -147,6 +154,7 @@ public partial class MainWindow : Window
         {
             _lowThreshold = _prefs.LowThreshold;
         }
+        LoadSharedState(initialMigration: true);
 
         InitializeComponent();
 
@@ -160,12 +168,16 @@ public partial class MainWindow : Window
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        _refreshTimer.Tick += (_, _) => CheckScheduledRefresh();
+        _refreshTimer.Tick += (_, _) =>
+        {
+            CheckStateFileReload();
+            CheckScheduledRefresh();
+        };
 
         _activityTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _activityTimer.Tick += (_, _) =>
         {
-            if (IsVisible) _ = PollActivityAsync();
+            if (IsVisible || _displayMode == "tray") _ = PollActivityAsync();
         };
 
         _foregroundTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
@@ -264,9 +276,54 @@ public partial class MainWindow : Window
         SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(exStyle));
     }
 
+    private string EffectiveLocale
+    {
+        get
+        {
+            if (_localePref == "zh" || _localePref == "en") return _localePref;
+            var name = CultureInfo.CurrentUICulture.Name.ToLowerInvariant();
+            return name.StartsWith("zh", StringComparison.Ordinal) ? "zh" : "en";
+        }
+    }
+
+    private string L(string zh, string en) => EffectiveLocale == "en" ? en : zh;
+
+    private void SyncTrayIconVisibility()
+    {
+        bool wantTray = _displayMode == "both" || _displayMode == "tray";
+        if (wantTray)
+        {
+            if (_notifyIcon == null)
+            {
+                _trayMenu = new Forms.ContextMenuStrip();
+                _trayMenu.Opening += (_, _) => PopulateTrayMenu(_trayMenu);
+                _notifyIcon = new Forms.NotifyIcon
+                {
+                    Icon = Drawing.SystemIcons.Information,
+                    Text = TruncateNotifyText(_lastCompactStatusText),
+                    ContextMenuStrip = _trayMenu,
+                    Visible = true
+                };
+            }
+            _notifyIcon.Text = TruncateNotifyText(_lastCompactStatusText);
+            _notifyIcon.Visible = true;
+        }
+        else if (_notifyIcon != null)
+        {
+            _notifyIcon.Visible = false;
+        }
+    }
+
+    private static string TruncateNotifyText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return "Long-tigravity";
+        return text.Length > 63 ? text.Substring(0, 63) : text;
+    }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         WritePidFile();
+        SyncTrayIconVisibility();
         SyncVisibilityWithForeground();
 
         _refreshTimer.Start();
@@ -275,7 +332,7 @@ public partial class MainWindow : Window
         _hoverTimer.Start();
 
         await InitializeWebViewAsync();
-        _ = TriggerFetchAsync(force: true);
+        _ = TriggerFetchAsync(force: false);
         _ = PollActivityAsync();
     }
 
@@ -292,6 +349,11 @@ public partial class MainWindow : Window
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
             _notifyIcon = null;
+        }
+        if (_trayMenu != null)
+        {
+            _trayMenu.Dispose();
+            _trayMenu = null;
         }
         RemovePidFile();
     }
@@ -318,6 +380,8 @@ public partial class MainWindow : Window
             WebView.CoreWebView2.NavigationCompleted += (_, _) =>
             {
                 _webViewReady = true;
+                PushLocale();
+                PushCustomSlots();
                 PushHudScale();
                 PushHudPaused();
                 PushLowThreshold();
@@ -490,14 +554,39 @@ public partial class MainWindow : Window
 
         var refreshItem = new System.Windows.Controls.MenuItem
         {
-            Header = _isFetching ? "正在刷新额度…" : "手动刷新额度",
+            Header = _isFetching ? L("正在刷新额度…", "Refreshing quota…") : L("手动刷新额度", "Refresh Quota"),
             IsEnabled = !_isFetching
         };
         refreshItem.Click += (_, _) => _ = TriggerFetchAsync(force: true);
         menu.Items.Add(refreshItem);
 
-        var sizeParent = new System.Windows.Controls.MenuItem { Header = "悬浮窗大小" };
-        foreach (var (label, val) in new[] { ("小 (80%)", 0.8), ("中 (100%)", 1.0), ("大 (125%)", 1.25) })
+        var modeParent = new System.Windows.Controls.MenuItem { Header = L("显示模式", "Display Mode") };
+        foreach (var (label, mode) in new[]
+        {
+            (L("桌宠悬浮", "Floating Pet"), "pet"),
+            (L("桌宠 + 托盘", "Pet + Tray"), "both"),
+            (L("仅托盘精简", "Tray Only"), "tray")
+        })
+        {
+            string targetMode = mode;
+            var mItem = new System.Windows.Controls.MenuItem
+            {
+                Header = label,
+                IsCheckable = true,
+                IsChecked = _displayMode == mode
+            };
+            mItem.Click += (_, _) => SetDisplayMode(targetMode);
+            modeParent.Items.Add(mItem);
+        }
+        menu.Items.Add(modeParent);
+
+        var sizeParent = new System.Windows.Controls.MenuItem { Header = L("悬浮窗大小", "HUD Size") };
+        foreach (var (label, val) in new[]
+        {
+            (L("小 (80%)", "Small (80%)"), 0.8),
+            (L("中 (100%)", "Medium (100%)"), 1.0),
+            (L("大 (125%)", "Large (125%)"), 1.25)
+        })
         {
             var sizeItem = new System.Windows.Controls.MenuItem
             {
@@ -519,7 +608,7 @@ public partial class MainWindow : Window
 
         var pinItem = new System.Windows.Controls.MenuItem
         {
-            Header = "始终置顶",
+            Header = L("始终置顶", "Always on Top"),
             IsCheckable = true,
             IsChecked = _isPinned
         };
@@ -528,7 +617,7 @@ public partial class MainWindow : Window
 
         var pauseItem = new System.Windows.Controls.MenuItem
         {
-            Header = "暂停动画（省电）",
+            Header = L("暂停动画（省电）", "Pause Animations (Low Power)"),
             IsCheckable = true,
             IsChecked = _isPaused
         };
@@ -543,7 +632,7 @@ public partial class MainWindow : Window
 
         var alertItem = new System.Windows.Controls.MenuItem
         {
-            Header = $"低额度系统提醒 (≤{_lowThreshold}%)",
+            Header = L($"低额度与消耗预警 (≤{_lowThreshold}%)", $"Low & Burn-Rate Alerts (≤{_lowThreshold}%)"),
             IsCheckable = true,
             IsChecked = _notificationsEnabled
         };
@@ -555,7 +644,10 @@ public partial class MainWindow : Window
         };
         menu.Items.Add(alertItem);
 
-        var thresholdParent = new System.Windows.Controls.MenuItem { Header = $"预警阈值 (≤{_lowThreshold}%)" };
+        var thresholdParent = new System.Windows.Controls.MenuItem
+        {
+            Header = L($"预警阈值 (≤{_lowThreshold}%)", $"Alert Threshold (≤{_lowThreshold}%)")
+        };
         foreach (int val in new[] { 10, 15, 20 })
         {
             int targetVal = val;
@@ -565,20 +657,29 @@ public partial class MainWindow : Window
                 IsCheckable = true,
                 IsChecked = _lowThreshold == val
             };
-            tItem.Click += (_, _) =>
-            {
-                _lowThreshold = targetVal;
-                _prefs.LowThreshold = targetVal;
-                SavePrefs();
-                PushLowThreshold();
-            };
+            tItem.Click += (_, _) => SetLowThreshold(targetVal);
             thresholdParent.Items.Add(tItem);
         }
         menu.Items.Add(thresholdParent);
 
+        var langParent = new System.Windows.Controls.MenuItem { Header = L("语言 / Language", "Language") };
+        foreach (var (label, code) in new[] { (L("跟随系统 (Auto)", "Auto"), "auto"), ("中文", "zh"), ("English", "en") })
+        {
+            string targetCode = code;
+            var lItem = new System.Windows.Controls.MenuItem
+            {
+                Header = label,
+                IsCheckable = true,
+                IsChecked = _localePref == code
+            };
+            lItem.Click += (_, _) => SetLocalePref(targetCode);
+            langParent.Items.Add(lItem);
+        }
+        menu.Items.Add(langParent);
+
         var demoItem = new System.Windows.Controls.MenuItem
         {
-            Header = "试看工作动画",
+            Header = L("试看工作动画", "Preview Working Animation"),
             IsCheckable = true,
             IsChecked = _isDemoWorking
         };
@@ -591,7 +692,7 @@ public partial class MainWindow : Window
 
         var demoWeakItem = new System.Windows.Controls.MenuItem
         {
-            Header = "试看虚弱状态",
+            Header = L("试看虚弱状态", "Preview Weak State"),
             IsCheckable = true,
             IsChecked = _isDemoWeak
         };
@@ -604,7 +705,7 @@ public partial class MainWindow : Window
 
         var demoDeadItem = new System.Windows.Controls.MenuItem
         {
-            Header = "试看死亡状态",
+            Header = L("试看死亡状态", "Preview Exhausted State"),
             IsCheckable = true,
             IsChecked = _isDemoDead
         };
@@ -617,17 +718,119 @@ public partial class MainWindow : Window
 
         menu.Items.Add(new Separator());
 
-        var diagItem = new System.Windows.Controls.MenuItem { Header = "复制诊断信息" };
+        var diagItem = new System.Windows.Controls.MenuItem { Header = L("复制诊断信息", "Copy Diagnostics") };
         diagItem.Click += (_, _) => CopyDiagnostics();
         menu.Items.Add(diagItem);
 
-        var closeItem = new System.Windows.Controls.MenuItem { Header = "关闭悬浮窗" };
+        var closeItem = new System.Windows.Controls.MenuItem { Header = L("关闭悬浮窗", "Quit HUD") };
         closeItem.Click += (_, _) => CloseFromMenu();
         menu.Items.Add(closeItem);
 
         menu.PlacementTarget = this;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
         menu.IsOpen = true;
+    }
+
+    private void PopulateTrayMenu(Forms.ContextMenuStrip menu)
+    {
+        menu.Items.Clear();
+
+        var refreshItem = new Forms.ToolStripMenuItem(_isFetching ? L("正在刷新额度…", "Refreshing quota…") : L("手动刷新额度", "Refresh Quota"))
+        {
+            Enabled = !_isFetching
+        };
+        refreshItem.Click += (_, _) => Dispatcher.BeginInvoke(() => _ = TriggerFetchAsync(force: true));
+        menu.Items.Add(refreshItem);
+
+        var modeItem = new Forms.ToolStripMenuItem(L("显示模式", "Display Mode"));
+        foreach (var (label, mode) in new[]
+        {
+            (L("桌宠悬浮", "Floating Pet"), "pet"),
+            (L("桌宠 + 托盘", "Pet + Tray"), "both"),
+            (L("仅托盘精简", "Tray Only"), "tray")
+        })
+        {
+            string targetMode = mode;
+            var sub = new Forms.ToolStripMenuItem(label) { Checked = _displayMode == mode };
+            sub.Click += (_, _) => Dispatcher.BeginInvoke(() => SetDisplayMode(targetMode));
+            modeItem.DropDownItems.Add(sub);
+        }
+        menu.Items.Add(modeItem);
+
+        var thresholdItem = new Forms.ToolStripMenuItem(L($"预警阈值 (≤{_lowThreshold}%)", $"Alert Threshold (≤{_lowThreshold}%)"));
+        foreach (int val in new[] { 10, 15, 20 })
+        {
+            int targetVal = val;
+            var sub = new Forms.ToolStripMenuItem($"{val}%") { Checked = _lowThreshold == val };
+            sub.Click += (_, _) => Dispatcher.BeginInvoke(() => SetLowThreshold(targetVal));
+            thresholdItem.DropDownItems.Add(sub);
+        }
+        menu.Items.Add(thresholdItem);
+
+        var langItem = new Forms.ToolStripMenuItem(L("语言 / Language", "Language"));
+        foreach (var (label, code) in new[] { (L("跟随系统 (Auto)", "Auto"), "auto"), ("中文", "zh"), ("English", "en") })
+        {
+            string targetCode = code;
+            var sub = new Forms.ToolStripMenuItem(label) { Checked = _localePref == code };
+            sub.Click += (_, _) => Dispatcher.BeginInvoke(() => SetLocalePref(targetCode));
+            langItem.DropDownItems.Add(sub);
+        }
+        menu.Items.Add(langItem);
+
+        var pauseItem = new Forms.ToolStripMenuItem(L("暂停动画（省电）", "Pause Animations (Low Power)")) { Checked = _isPaused };
+        pauseItem.Click += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            _isPaused = !_isPaused;
+            _prefs.Paused = _isPaused;
+            SavePrefs();
+            PushHudPaused();
+        });
+        menu.Items.Add(pauseItem);
+
+        var alertItem = new Forms.ToolStripMenuItem(L($"低额度与消耗预警 (≤{_lowThreshold}%)", $"Low & Burn-Rate Alerts (≤{_lowThreshold}%)"))
+        {
+            Checked = _notificationsEnabled
+        };
+        alertItem.Click += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            _notificationsEnabled = !_notificationsEnabled;
+            _prefs.Alerts = _notificationsEnabled;
+            SavePrefs();
+        });
+        menu.Items.Add(alertItem);
+
+        menu.Items.Add(new Forms.ToolStripSeparator());
+
+        var closeItem = new Forms.ToolStripMenuItem(L("关闭悬浮窗", "Quit HUD"));
+        closeItem.Click += (_, _) => Dispatcher.BeginInvoke(CloseFromMenu);
+        menu.Items.Add(closeItem);
+    }
+
+    private void SetDisplayMode(string mode)
+    {
+        if (mode != "pet" && mode != "both" && mode != "tray") return;
+        _displayMode = mode;
+        MergeSharedState(new Dictionary<string, object?> { ["displayMode"] = mode });
+        SyncTrayIconVisibility();
+        SyncVisibilityWithForeground();
+    }
+
+    private void SetLowThreshold(int val)
+    {
+        if (val != 10 && val != 15 && val != 20) return;
+        _lowThreshold = val;
+        _prefs.LowThreshold = val;
+        SavePrefs();
+        MergeSharedState(new Dictionary<string, object?> { ["lowThreshold"] = val });
+        PushLowThreshold();
+    }
+
+    private void SetLocalePref(string code)
+    {
+        if (code != "auto" && code != "zh" && code != "en") return;
+        _localePref = code;
+        MergeSharedState(new Dictionary<string, object?> { ["locale"] = code });
+        PushLocale();
     }
 
     private void TogglePin()
@@ -647,6 +850,11 @@ public partial class MainWindow : Window
 
     private void SyncVisibilityWithForeground()
     {
+        if (_displayMode == "tray")
+        {
+            if (IsVisible) Hide();
+            return;
+        }
         if (_isPinned)
         {
             if (!IsVisible) Show();
@@ -691,8 +899,23 @@ public partial class MainWindow : Window
 
     private void CheckScheduledRefresh()
     {
-        if (!IsVisible || _isFetching) return;
-        double targetSec = _activeRunCount > 0 ? _config.WorkingRefreshSec : _config.RefreshSec;
+        if (_isFetching) return;
+        double targetSec;
+        if (_displayMode == "tray")
+        {
+            if (_isPaused) return;
+            targetSec = _activeRunCount > 0 ? _config.WorkingRefreshSec : _config.RefreshSec;
+        }
+        else if (IsVisible)
+        {
+            targetSec = _activeRunCount > 0 ? _config.WorkingRefreshSec : _config.RefreshSec;
+        }
+        else
+        {
+            if (_isPaused) return;
+            targetSec = _config.BgRefreshSec;
+        }
+
         if (_lastFetchUtc == null || (DateTime.UtcNow - _lastFetchUtc.Value).TotalSeconds >= targetSec)
         {
             _ = TriggerFetchAsync(force: false);
@@ -740,7 +963,7 @@ public partial class MainWindow : Window
                 $"http://{lsAddress}/product.v1.ConversationService/ListConversations");
             req.Headers.TryAddWithoutValidation("Connect-Protocol-Version", "1");
             req.Headers.TryAddWithoutValidation("x-antigravity-csrf-token", csrfToken);
-            req.Content = new StringContent("{\"pageSize\":10,\"includeArchived\":false}", Encoding.UTF8, "application/json");
+            req.Content = new StringContent("{\"pageSize\":50,\"includeArchived\":false}", Encoding.UTF8, "application/json");
 
             using var resp = await ActivityHttp.SendAsync(req);
             if (!resp.IsSuccessStatusCode) return null;
@@ -849,7 +1072,7 @@ public partial class MainWindow : Window
         _isFetching = true;
         PushHudState(loading: true, cooldownSec: 0);
 
-        string? resultJson = await Task.Run(() => RunFetchProcess(_config.NodePath, _config.FetcherPath));
+        string? resultJson = await Task.Run(() => RunFetchProcess(_config.NodePath, _config.FetcherPath, force));
 
         _isFetching = false;
         _lastFetchUtc = DateTime.UtcNow;
@@ -861,7 +1084,8 @@ public partial class MainWindow : Window
         }
         else
         {
-            PushQuotaJson("{\"status\":\"error\",\"quotas\":[],\"message\":\"刷新额度超时或进程异常\"}");
+            string failMsg = L("刷新额度超时或进程异常", "Quota refresh timed out or failed");
+            PushQuotaJson($"{{\"status\":\"error\",\"quotas\":[],\"message\":\"{failMsg}\"}}");
         }
 
         if (_pendingTaskEndRefresh)
@@ -872,7 +1096,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private static string? RunFetchProcess(string nodePath, string fetcherPath)
+    private static string? RunFetchProcess(string nodePath, string fetcherPath, bool force)
     {
         try
         {
@@ -887,6 +1111,7 @@ public partial class MainWindow : Window
             };
             psi.ArgumentList.Add(fetcherPath);
             psi.ArgumentList.Add("--fetch-quota");
+            if (force) psi.ArgumentList.Add("--force");
 
             var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -922,6 +1147,12 @@ public partial class MainWindow : Window
             return null;
         }
     }
+
+    private void PushLocale() =>
+        EvalJs($"window.__setLocale && window.__setLocale('{EffectiveLocale}');");
+
+    private void PushCustomSlots() =>
+        EvalJs($"window.__setCustomSlots && window.__setCustomSlots({_gaugeSlotsJson});");
 
     private void PushHudScale() =>
         EvalJs($"window.__setHudScale && window.__setHudScale({_hudScale.ToString("0.00", CultureInfo.InvariantCulture)});");
@@ -982,6 +1213,7 @@ public partial class MainWindow : Window
             {
                 "Long-tigravity Diagnostics (Windows)",
                 $"PID: {Environment.ProcessId}",
+                $"DisplayMode: {_displayMode}, Locale: {_localePref} (effective={EffectiveLocale})",
                 $"Scale: {_hudScale:0.00}",
                 $"LowThreshold: {_lowThreshold}%",
                 $"Notifications: {_notificationsEnabled}",
@@ -989,11 +1221,15 @@ public partial class MainWindow : Window
                 $"PetState: {_petState}, ActiveRuns: {_activeRunCount}",
                 $"Fetcher: {_config.FetcherPath}",
                 $"ActivityFile: {_config.ActivityFilePath}",
+                $"StateFile: {_config.StateFilePath}",
                 $"LastFetch: {iso} (status={_lastQuotaStatus})",
                 $"Quotas: {_lastQuotaSummary}"
             });
             System.Windows.Clipboard.SetText(report);
-            PostSystemNotification("Long-tigravity 诊断信息", "已复制脱敏诊断信息到剪贴板。");
+            PostSystemNotification(
+                L("Long-tigravity 诊断信息", "Long-tigravity Diagnostics"),
+                L("已复制脱敏诊断信息到剪贴板。", "Copied redacted diagnostics to clipboard.")
+            );
         }
         catch
         {
@@ -1012,8 +1248,20 @@ public partial class MainWindow : Window
             if (status != "ok") return;
             if (!root.TryGetProperty("quotas", out var quotas) || quotas.ValueKind != JsonValueKind.Array) return;
 
+            JsonElement? trendBucketsEl = null;
+            if (root.TryGetProperty("history", out var histEl) &&
+                histEl.ValueKind == JsonValueKind.Object &&
+                histEl.TryGetProperty("buckets", out var bEl) &&
+                bEl.ValueKind == JsonValueKind.Object)
+            {
+                trendBucketsEl = bEl;
+            }
+
             var summaryParts = new List<string>();
             double threshold = _lowThreshold;
+            double? g5hPct = null;
+            double? c5hPct = null;
+            bool hasLowAlert = false;
 
             foreach (var bucket in quotas.EnumerateArray())
             {
@@ -1033,6 +1281,10 @@ public partial class MainWindow : Window
                     : $"{pct:0.0}%";
                 summaryParts.Add($"{id}={pctText}");
 
+                if (pct <= threshold) hasLowAlert = true;
+                if (id == "gemini-5h") g5hPct = pct;
+                else if (id == "3p-5h") c5hPct = pct;
+
                 string resetAt = bucket.TryGetProperty("resetAt", out var rstEl) && rstEl.ValueKind == JsonValueKind.String
                     ? (rstEl.GetString() ?? "")
                     : "";
@@ -1043,6 +1295,7 @@ public partial class MainWindow : Window
                 string win = bucket.TryGetProperty("window", out var winEl) && winEl.ValueKind == JsonValueKind.String
                     ? (winEl.GetString() ?? "")
                     : "";
+                string label = string.IsNullOrEmpty(win) ? group : $"{group} {win}";
 
                 if (_notificationsEnabled)
                 {
@@ -1050,20 +1303,58 @@ public partial class MainWindow : Window
                         (id == "gemini-5h" || id == "gemini-weekly") &&
                         ((prevPct <= threshold && pct >= 90.0) || (pct - prevPct >= 50.0 && pct >= 80.0)))
                     {
-                        string label = string.IsNullOrEmpty(win) ? group : $"{group} {win}";
-                        PostSystemNotification("Long-tigravity 额度已恢复", $"{label} 额度已重置恢复至 {pctText}，小宠满血复活！");
+                        _alertedBurnBuckets.RemoveWhere(k => k.StartsWith($"{id}|", StringComparison.Ordinal));
+                        PostSystemNotification(
+                            L("Long-tigravity 额度已恢复", "Long-tigravity Quota Restored"),
+                            L($"{label} 额度已重置恢复至 {pctText}，小宠满血复活！", $"{label} reset to {pctText}. Ready to go!")
+                        );
                     }
 
                     if (pct <= threshold)
                     {
                         if (_alertedLowBuckets.Add(alertKey))
                         {
-                            PostSystemNotification("Long-tigravity 额度预警", $"{group} {win} 仅剩 {pctText}，请留意额度消耗。");
+                            PostSystemNotification(
+                                L("Long-tigravity 额度预警", "Long-tigravity Low Quota"),
+                                L($"{label} 仅剩 {pctText}，请留意额度消耗。", $"{label} is down to {pctText}.")
+                            );
                         }
                     }
-                    else if (pct > threshold + 5.0)
+                    else
                     {
-                        _alertedLowBuckets.RemoveWhere(k => k.StartsWith($"{id}|", StringComparison.Ordinal));
+                        if (pct > threshold + 5.0)
+                        {
+                            _alertedLowBuckets.RemoveWhere(k => k.StartsWith($"{id}|", StringComparison.Ordinal));
+                        }
+                        if (trendBucketsEl.HasValue &&
+                            trendBucketsEl.Value.TryGetProperty(id, out var trEl) &&
+                            trEl.ValueKind == JsonValueKind.Object &&
+                            trEl.TryGetProperty("willExhaustBeforeReset", out var weEl) &&
+                            (weEl.ValueKind == JsonValueKind.True || weEl.ValueKind == JsonValueKind.False))
+                        {
+                            bool willExhaust = weEl.GetBoolean();
+                            double etaMin = trEl.TryGetProperty("etaMinutes", out var etaEl) && etaEl.ValueKind == JsonValueKind.Number
+                                ? etaEl.GetDouble()
+                                : 999.0;
+                            if (willExhaust && etaMin > 0 && etaMin <= 30.0)
+                            {
+                                if (_alertedBurnBuckets.Add(alertKey))
+                                {
+                                    int roundedEta = Math.Max(1, (int)Math.Round(etaMin));
+                                    PostSystemNotification(
+                                        L("Long-tigravity 消耗过快预警", "Long-tigravity Fast Burn Alert"),
+                                        L(
+                                            $"{label} 按当前速度约 {roundedEta} 分钟后耗尽（当前 {pctText}），建议控制用量或切换模型。",
+                                            $"{label} may exhaust in ~{roundedEta}m at current rate ({pctText} left)."
+                                        )
+                                    );
+                                }
+                            }
+                            else if (!willExhaust || etaMin > 45.0)
+                            {
+                                _alertedBurnBuckets.RemoveWhere(k => k.StartsWith($"{id}|", StringComparison.Ordinal));
+                            }
+                        }
                     }
                 }
 
@@ -1073,6 +1364,18 @@ public partial class MainWindow : Window
             if (summaryParts.Count > 0)
             {
                 _lastQuotaSummary = string.Join(", ", summaryParts);
+            }
+
+            var compactParts = new List<string>();
+            if (g5hPct.HasValue) compactParts.Add($"G{(int)Math.Round(g5hPct.Value)}%");
+            if (c5hPct.HasValue) compactParts.Add($"C{(int)Math.Round(c5hPct.Value)}%");
+            string prefix = hasLowAlert ? "! " : "";
+            _lastCompactStatusText = compactParts.Count > 0
+                ? $"LT {prefix}{string.Join(" ", compactParts)}"
+                : "Long-tigravity";
+            if (_notifyIcon != null)
+            {
+                _notifyIcon.Text = TruncateNotifyText(_lastCompactStatusText);
             }
         }
         catch
@@ -1126,19 +1429,136 @@ public partial class MainWindow : Window
 
     private void WriteDesiredOpen(bool desiredOpen)
     {
+        MergeSharedState(new Dictionary<string, object?> { ["desiredOpen"] = desiredOpen });
+    }
+
+    private Dictionary<string, JsonElement> ReadSharedStateDict()
+    {
+        var result = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (string.IsNullOrEmpty(_config.StateFilePath) || !File.Exists(_config.StateFilePath)) return result;
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(_config.StateFilePath, Encoding.UTF8));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return result;
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                result[prop.Name] = prop.Value.Clone();
+            }
+        }
+        catch { }
+        return result;
+    }
+
+    private void MergeSharedState(Dictionary<string, object?> patch)
+    {
         if (string.IsNullOrEmpty(_config.StateFilePath)) return;
         try
         {
             var dir = Path.GetDirectoryName(_config.StateFilePath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            var payload = JsonSerializer.Serialize(new
+
+            var merged = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var kv in ReadSharedStateDict())
             {
-                desiredOpen,
-                updatedAt = DateTime.UtcNow.ToString("o")
-            });
-            File.WriteAllText(_config.StateFilePath, $"{payload}\n", Encoding.UTF8);
+                merged[kv.Key] = kv.Value;
+            }
+            foreach (var kv in patch)
+            {
+                merged[kv.Key] = kv.Value;
+            }
+            merged["updatedAt"] = DateTime.UtcNow.ToString("o");
+
+            string json = JsonSerializer.Serialize(merged, new JsonSerializerOptions { WriteIndented = true });
+            string tmp = $"{_config.StateFilePath}.{Environment.ProcessId}.tmp";
+            File.WriteAllText(tmp, $"{json}\n", Encoding.UTF8);
+            File.Move(tmp, _config.StateFilePath, overwrite: true);
+            _lastStateFileWriteUtc = File.GetLastWriteTimeUtc(_config.StateFilePath);
         }
         catch { }
+    }
+
+    private void LoadSharedState(bool initialMigration)
+    {
+        var dict = ReadSharedStateDict();
+        var migrationPatch = new Dictionary<string, object?>();
+
+        if (dict.TryGetValue("lowThreshold", out var ltEl) && ltEl.ValueKind == JsonValueKind.Number && ltEl.TryGetInt32(out int t) && (t == 10 || t == 15 || t == 20))
+        {
+            _lowThreshold = t;
+        }
+        else if (initialMigration)
+        {
+            migrationPatch["lowThreshold"] = _lowThreshold;
+        }
+
+        if (dict.TryGetValue("displayMode", out var dmEl) && dmEl.ValueKind == JsonValueKind.String)
+        {
+            string mode = dmEl.GetString() ?? "pet";
+            if (mode == "pet" || mode == "both" || mode == "tray") _displayMode = mode;
+        }
+        else if (initialMigration)
+        {
+            migrationPatch["displayMode"] = _displayMode;
+        }
+
+        if (dict.TryGetValue("locale", out var locEl) && locEl.ValueKind == JsonValueKind.String)
+        {
+            string loc = locEl.GetString() ?? "auto";
+            if (loc == "auto" || loc == "zh" || loc == "en") _localePref = loc;
+        }
+        else if (initialMigration)
+        {
+            migrationPatch["locale"] = _localePref;
+        }
+
+        if (dict.TryGetValue("gaugeSlots", out var gsEl) && gsEl.ValueKind == JsonValueKind.Array && gsEl.GetArrayLength() == 4)
+        {
+            _gaugeSlotsJson = gsEl.GetRawText();
+        }
+        else
+        {
+            _gaugeSlotsJson = "null";
+        }
+
+        if (migrationPatch.Count > 0)
+        {
+            MergeSharedState(migrationPatch);
+        }
+        else if (!string.IsNullOrEmpty(_config.StateFilePath) && File.Exists(_config.StateFilePath))
+        {
+            _lastStateFileWriteUtc = File.GetLastWriteTimeUtc(_config.StateFilePath);
+        }
+    }
+
+    private void CheckStateFileReload()
+    {
+        if (string.IsNullOrEmpty(_config.StateFilePath) || !File.Exists(_config.StateFilePath)) return;
+        DateTime mtime;
+        try { mtime = File.GetLastWriteTimeUtc(_config.StateFilePath); }
+        catch { return; }
+        if (_lastStateFileWriteUtc.HasValue && Math.Abs((mtime - _lastStateFileWriteUtc.Value).TotalMilliseconds) < 50) return;
+        _lastStateFileWriteUtc = mtime;
+
+        int prevThreshold = _lowThreshold;
+        string prevMode = _displayMode;
+        string prevLocale = EffectiveLocale;
+        string prevSlots = _gaugeSlotsJson;
+
+        LoadSharedState(initialMigration: false);
+
+        if (prevThreshold != _lowThreshold)
+        {
+            _prefs.LowThreshold = _lowThreshold;
+            SavePrefs();
+            PushLowThreshold();
+        }
+        if (prevLocale != EffectiveLocale) PushLocale();
+        if (prevSlots != _gaugeSlotsJson) PushCustomSlots();
+        if (prevMode != _displayMode)
+        {
+            SyncTrayIconVisibility();
+            SyncVisibilityWithForeground();
+        }
     }
 
     private static HudPrefs LoadPrefs(string prefsPath)

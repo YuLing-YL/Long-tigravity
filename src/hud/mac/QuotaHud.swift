@@ -10,6 +10,7 @@ struct HudConfig {
   var stateFilePath: String = ""
   var refreshSec: TimeInterval = 300
   var workingRefreshSec: TimeInterval = 30
+  var bgRefreshSec: TimeInterval = 900
   var targetBundleId: String = "com.google.antigravity"
 
   static func parse(args: [String]) -> HudConfig {
@@ -39,6 +40,8 @@ struct HudConfig {
         if let v = next, let sec = TimeInterval(v), sec >= 30 { cfg.refreshSec = sec; i += 1 }
       case "--working-refresh-sec":
         if let v = next, let sec = TimeInterval(v), sec >= 10 { cfg.workingRefreshSec = sec; i += 1 }
+      case "--bg-refresh-sec":
+        if let v = next, let sec = TimeInterval(v), sec >= 60 { cfg.bgRefreshSec = sec; i += 1 }
       case "--target-bundle-id":
         if let v = next { cfg.targetBundleId = v; i += 1 }
       default:
@@ -77,10 +80,13 @@ final class HudWebView: WKWebView {
 }
 
 @MainActor
-final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate {
+final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, NSMenuDelegate {
   private let config: HudConfig
   private var panel: FloatingPanel!
   private var webView: HudWebView!
+  private var statusItem: NSStatusItem?
+  private var statusMenu: NSMenu?
+
   private var refreshTimer: Timer?
   private var activityTimer: Timer?
   private var doneRevertTimer: Timer?
@@ -95,10 +101,17 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   private var notificationsEnabled = true
   private var hudScale: Double = 1.0
   private var lowThreshold: Int = 15
+  private var displayMode: String = "pet"
+  private var localePref: String = "auto"
+  private var gaugeSlotsJson: String = "null"
+  private var lastStateFileMtime: Date?
+
   private var alertedLowBuckets = Set<String>()
+  private var alertedBurnBuckets = Set<String>()
   private var lastBucketPercents = [String: Double]()
   private var lastQuotaStatus: String = "init"
-  private var lastQuotaSummary: String = "暂无"
+  private var lastQuotaSummary: String = "N/A"
+  private var lastCompactStatusText: String = "LT"
   private var screenObserver: NSObjectProtocol?
 
   private var isFetching = false
@@ -128,24 +141,159 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
 
   init(config: HudConfig) {
     self.config = config
+    super.init()
+    loadLocalPrefsAndSyncStateFile(initialMigration: true)
+  }
+
+  private var effectiveLocale: String {
+    if localePref == "zh" || localePref == "en" {
+      return localePref
+    }
+    let env = ProcessInfo.processInfo.environment
+    let envLocale = (env["LC_ALL"] ?? env["LC_MESSAGES"] ?? env["LANG"] ?? "").lowercased()
+    if envLocale.hasPrefix("zh") { return "zh" }
+    if envLocale.hasPrefix("en") { return "en" }
+    let preferred = (Locale.preferredLanguages.first ?? "").lowercased()
+    return preferred.hasPrefix("zh") ? "zh" : "en"
+  }
+
+  private func L(_ zh: String, _ en: String) -> String {
+    return effectiveLocale == "en" ? en : zh
+  }
+
+  private func readHudStateDict() -> [String: Any] {
+    guard !config.stateFilePath.isEmpty,
+          let data = try? Data(contentsOf: URL(fileURLWithPath: config.stateFilePath)),
+          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      return [:]
+    }
+    return obj
+  }
+
+  private func mergeHudState(_ patch: [String: Any]) {
+    guard !config.stateFilePath.isEmpty else { return }
+    let url = URL(fileURLWithPath: config.stateFilePath)
+    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+    var merged = readHudStateDict()
+    for (k, v) in patch {
+      merged[k] = v
+    }
+    merged["updatedAt"] = ISO8601DateFormatter().string(from: Date())
+    if let data = try? JSONSerialization.data(withJSONObject: merged, options: [.prettyPrinted, .sortedKeys]) {
+      try? data.write(to: url, options: .atomic)
+      if let attrs = try? FileManager.default.attributesOfItem(atPath: config.stateFilePath),
+         let mtime = attrs[.modificationDate] as? Date {
+        lastStateFileMtime = mtime
+      }
+    }
+  }
+
+  private func loadLocalPrefsAndSyncStateFile(initialMigration: Bool) {
     let defaults = UserDefaults.standard
     let savedScale = defaults.object(forKey: "LongTigravityHudScale") != nil
       ? defaults.double(forKey: "LongTigravityHudScale")
       : 1.0
     if [0.8, 1.0, 1.25].contains(savedScale) {
-      self.hudScale = savedScale
+      hudScale = savedScale
     }
-    self.isPaused = defaults.bool(forKey: "LongTigravityHudPaused")
+    isPaused = defaults.bool(forKey: "LongTigravityHudPaused")
     if defaults.object(forKey: "LongTigravityHudAlerts") != nil {
-      self.notificationsEnabled = defaults.bool(forKey: "LongTigravityHudAlerts")
+      notificationsEnabled = defaults.bool(forKey: "LongTigravityHudAlerts")
     }
-    let savedThreshold = defaults.object(forKey: "LongTigravityLowThreshold") != nil
-      ? defaults.integer(forKey: "LongTigravityLowThreshold")
-      : 15
-    if [10, 15, 20].contains(savedThreshold) {
-      self.lowThreshold = savedThreshold
+
+    let stateDict = readHudStateDict()
+    var migrationPatch = [String: Any]()
+
+    if let t = stateDict["lowThreshold"] as? Int, [10, 15, 20].contains(t) {
+      lowThreshold = t
+    } else if let tNum = stateDict["lowThreshold"] as? NSNumber, [10, 15, 20].contains(tNum.intValue) {
+      lowThreshold = tNum.intValue
+    } else if initialMigration {
+      let legacy = defaults.object(forKey: "LongTigravityLowThreshold") != nil
+        ? defaults.integer(forKey: "LongTigravityLowThreshold")
+        : 15
+      lowThreshold = [10, 15, 20].contains(legacy) ? legacy : 15
+      migrationPatch["lowThreshold"] = lowThreshold
     }
-    super.init()
+
+    if let mode = stateDict["displayMode"] as? String, ["pet", "both", "tray"].contains(mode) {
+      displayMode = mode
+    } else if initialMigration {
+      migrationPatch["displayMode"] = displayMode
+    }
+
+    if let loc = stateDict["locale"] as? String, ["auto", "zh", "en"].contains(loc) {
+      localePref = loc
+    } else if initialMigration {
+      migrationPatch["locale"] = localePref
+    }
+
+    if let slots = stateDict["gaugeSlots"] as? [[String: Any]], slots.count == 4,
+       let data = try? JSONSerialization.data(withJSONObject: slots),
+       let jsonStr = String(data: data, encoding: .utf8) {
+      gaugeSlotsJson = jsonStr
+    } else {
+      gaugeSlotsJson = "null"
+    }
+
+    if !migrationPatch.isEmpty {
+      mergeHudState(migrationPatch)
+    } else if !config.stateFilePath.isEmpty,
+              let attrs = try? FileManager.default.attributesOfItem(atPath: config.stateFilePath),
+              let mtime = attrs[.modificationDate] as? Date {
+      lastStateFileMtime = mtime
+    }
+  }
+
+  private func checkStateFileReload() {
+    guard !config.stateFilePath.isEmpty,
+          let attrs = try? FileManager.default.attributesOfItem(atPath: config.stateFilePath),
+          let mtime = attrs[.modificationDate] as? Date else {
+      return
+    }
+    if let prev = lastStateFileMtime, abs(mtime.timeIntervalSince(prev)) < 0.05 {
+      return
+    }
+    lastStateFileMtime = mtime
+
+    let prevThreshold = lowThreshold
+    let prevMode = displayMode
+    let prevLocale = effectiveLocale
+    let prevSlots = gaugeSlotsJson
+
+    let stateDict = readHudStateDict()
+    if let tNum = stateDict["lowThreshold"] as? NSNumber, [10, 15, 20].contains(tNum.intValue) {
+      lowThreshold = tNum.intValue
+    }
+    if let mode = stateDict["displayMode"] as? String, ["pet", "both", "tray"].contains(mode) {
+      displayMode = mode
+    }
+    if let loc = stateDict["locale"] as? String, ["auto", "zh", "en"].contains(loc) {
+      localePref = loc
+    }
+    if let slots = stateDict["gaugeSlots"] as? [[String: Any]], slots.count == 4,
+       let data = try? JSONSerialization.data(withJSONObject: slots),
+       let jsonStr = String(data: data, encoding: .utf8) {
+      gaugeSlotsJson = jsonStr
+    } else if stateDict["gaugeSlots"] is NSNull || stateDict["gaugeSlots"] == nil {
+      gaugeSlotsJson = "null"
+    }
+
+    if prevThreshold != lowThreshold {
+      UserDefaults.standard.set(lowThreshold, forKey: "LongTigravityLowThreshold")
+      pushLowThreshold()
+    }
+    if prevLocale != effectiveLocale {
+      pushLocale()
+    }
+    if prevSlots != gaugeSlotsJson {
+      pushCustomSlots()
+    }
+    if prevMode != displayMode {
+      syncStatusItemVisibility()
+      syncVisibility(with: NSWorkspace.shared.frontmostApplication)
+    }
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -158,14 +306,16 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     setupHoverMonitors()
     setupWorkspaceObserver()
     setupScreenObserver()
+    syncStatusItemVisibility()
     loadHtml()
 
     syncVisibility(with: NSWorkspace.shared.frontmostApplication)
-    triggerFetch(force: true)
+    triggerFetch(force: false)
     pollActivity()
 
     refreshTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
       Task { @MainActor [weak self] in
+        self?.checkStateFileReload()
         self?.checkScheduledRefresh()
       }
     }
@@ -173,7 +323,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     activityTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
       Task { @MainActor [weak self] in
         guard let self else { return }
-        if self.panel.isVisible {
+        if self.panel.isVisible || self.displayMode == "tray" {
           self.pollActivity()
         }
       }
@@ -181,25 +331,14 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   }
 
   func applicationWillTerminate(_ notification: Notification) {
-    if let monitor = dragMonitor {
-      NSEvent.removeMonitor(monitor)
-      dragMonitor = nil
-    }
-    if let monitor = contextMenuMonitor {
-      NSEvent.removeMonitor(monitor)
-      contextMenuMonitor = nil
-    }
-    if let monitor = hoverLocalMonitor {
-      NSEvent.removeMonitor(monitor)
-      hoverLocalMonitor = nil
-    }
-    if let monitor = hoverGlobalMonitor {
-      NSEvent.removeMonitor(monitor)
-      hoverGlobalMonitor = nil
-    }
-    if let observer = screenObserver {
-      NotificationCenter.default.removeObserver(observer)
-      screenObserver = nil
+    if let monitor = dragMonitor { NSEvent.removeMonitor(monitor); dragMonitor = nil }
+    if let monitor = contextMenuMonitor { NSEvent.removeMonitor(monitor); contextMenuMonitor = nil }
+    if let monitor = hoverLocalMonitor { NSEvent.removeMonitor(monitor); hoverLocalMonitor = nil }
+    if let monitor = hoverGlobalMonitor { NSEvent.removeMonitor(monitor); hoverGlobalMonitor = nil }
+    if let observer = screenObserver { NotificationCenter.default.removeObserver(observer); screenObserver = nil }
+    if let item = statusItem {
+      NSStatusBar.system.removeStatusItem(item)
+      statusItem = nil
     }
     refreshTimer?.invalidate()
     activityTimer?.invalidate()
@@ -235,12 +374,35 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   }
 
   private func writeDesiredOpen(_ desiredOpen: Bool) {
-    guard !config.stateFilePath.isEmpty else { return }
-    let url = URL(fileURLWithPath: config.stateFilePath)
-    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let iso = ISO8601DateFormatter().string(from: Date())
-    let json = "{\"desiredOpen\":\(desiredOpen ? "true" : "false"),\"updatedAt\":\"\(iso)\"}\n"
-    try? json.write(to: url, atomically: true, encoding: .utf8)
+    mergeHudState(["desiredOpen": desiredOpen])
+  }
+
+  private func syncStatusItemVisibility() {
+    let wantStatusItem = (displayMode == "both" || displayMode == "tray")
+    if wantStatusItem {
+      if statusItem == nil {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        item.button?.title = lastCompactStatusText
+        let menu = NSMenu(title: "Long-tigravity")
+        menu.autoenablesItems = false
+        menu.delegate = self
+        item.menu = menu
+        statusMenu = menu
+        statusItem = item
+      }
+      statusItem?.button?.title = lastCompactStatusText
+    } else if let existing = statusItem {
+      NSStatusBar.system.removeStatusItem(existing)
+      statusItem = nil
+      statusMenu = nil
+    }
+  }
+
+  func menuWillOpen(_ menu: NSMenu) {
+    if menu === statusMenu {
+      populateMenu(menu)
+    }
   }
 
   private func setupPanel() {
@@ -301,7 +463,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
       webView.loadHTMLString(html, baseURL: htmlURL.deletingLastPathComponent())
     } else {
       webView.loadHTMLString(
-        "<html><body style='font-family:system-ui;padding:12px;background:rgba(24,24,28,.9);color:#fff;border-radius:12px'>未找到 hud.html，请先运行 npm run build</body></html>",
+        "<html><body style='font-family:system-ui;padding:12px;background:rgba(24,24,28,.9);color:#fff;border-radius:12px'>\(L("未找到 hud.html，请先运行 npm run build", "hud.html not found. Please run npm run build."))</body></html>",
         baseURL: nil
       )
     }
@@ -380,12 +542,12 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     }
   }
 
-  private func showContextMenu(with event: NSEvent) {
-    let menu = NSMenu(title: "Long-tigravity")
+  private func populateMenu(_ menu: NSMenu) {
+    menu.removeAllItems()
     menu.autoenablesItems = false
 
     let refreshItem = NSMenuItem(
-      title: isFetching ? "正在刷新额度…" : "手动刷新额度",
+      title: isFetching ? L("正在刷新额度…", "Refreshing quota…") : L("手动刷新额度", "Refresh Quota"),
       action: #selector(menuRefresh),
       keyEquivalent: ""
     )
@@ -393,34 +555,58 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     refreshItem.isEnabled = !isFetching
     menu.addItem(refreshItem)
 
-    let sizeMenu = NSMenu(title: "悬浮窗大小")
-    for (title, tag, scaleVal) in [("小 (80%)", 80, 0.8), ("中 (100%)", 100, 1.0), ("大 (125%)", 125, 1.25)] {
+    let modeMenu = NSMenu(title: L("显示模式", "Display Mode"))
+    for (title, mode) in [
+      (L("桌宠悬浮", "Floating Pet"), "pet"),
+      (L("桌宠 + 菜单栏", "Pet + Menu Bar"), "both"),
+      (L("仅菜单栏精简", "Menu Bar Only"), "tray"),
+    ] {
+      let item = NSMenuItem(title: title, action: #selector(menuSelectDisplayMode(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = mode
+      item.state = displayMode == mode ? .on : .off
+      modeMenu.addItem(item)
+    }
+    let modeParent = NSMenuItem(title: L("显示模式", "Display Mode"), action: nil, keyEquivalent: "")
+    modeParent.submenu = modeMenu
+    menu.addItem(modeParent)
+
+    let sizeMenu = NSMenu(title: L("悬浮窗大小", "HUD Size"))
+    for (title, tag, scaleVal) in [
+      (L("小 (80%)", "Small (80%)"), 80, 0.8),
+      (L("中 (100%)", "Medium (100%)"), 100, 1.0),
+      (L("大 (125%)", "Large (125%)"), 125, 1.25),
+    ] {
       let item = NSMenuItem(title: title, action: #selector(menuSelectScale(_:)), keyEquivalent: "")
       item.target = self
       item.tag = tag
       item.state = abs(hudScale - scaleVal) < 0.05 ? .on : .off
       sizeMenu.addItem(item)
     }
-    let sizeParent = NSMenuItem(title: "悬浮窗大小", action: nil, keyEquivalent: "")
+    let sizeParent = NSMenuItem(title: L("悬浮窗大小", "HUD Size"), action: nil, keyEquivalent: "")
     sizeParent.submenu = sizeMenu
     menu.addItem(sizeParent)
 
-    let pinItem = NSMenuItem(title: "始终置顶", action: #selector(menuTogglePin), keyEquivalent: "")
+    let pinItem = NSMenuItem(title: L("始终置顶", "Always on Top"), action: #selector(menuTogglePin), keyEquivalent: "")
     pinItem.target = self
     pinItem.state = isPinned ? .on : .off
     menu.addItem(pinItem)
 
-    let pauseItem = NSMenuItem(title: "暂停动画（省电）", action: #selector(menuTogglePaused), keyEquivalent: "")
+    let pauseItem = NSMenuItem(title: L("暂停动画（省电）", "Pause Animations (Low Power)"), action: #selector(menuTogglePaused), keyEquivalent: "")
     pauseItem.target = self
     pauseItem.state = isPaused ? .on : .off
     menu.addItem(pauseItem)
 
-    let alertsItem = NSMenuItem(title: "低额度系统提醒 (≤\(lowThreshold)%)", action: #selector(menuToggleAlerts), keyEquivalent: "")
+    let alertsItem = NSMenuItem(
+      title: L("低额度与消耗预警 (≤\(lowThreshold)%)", "Low & Burn-Rate Alerts (≤\(lowThreshold)%)"),
+      action: #selector(menuToggleAlerts),
+      keyEquivalent: ""
+    )
     alertsItem.target = self
     alertsItem.state = notificationsEnabled ? .on : .off
     menu.addItem(alertsItem)
 
-    let thresholdMenu = NSMenu(title: "预警阈值")
+    let thresholdMenu = NSMenu(title: L("预警阈值", "Alert Threshold"))
     for val in [10, 15, 20] {
       let item = NSMenuItem(title: "\(val)%", action: #selector(menuSelectLowThreshold(_:)), keyEquivalent: "")
       item.target = self
@@ -428,40 +614,64 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
       item.state = lowThreshold == val ? .on : .off
       thresholdMenu.addItem(item)
     }
-    let thresholdParent = NSMenuItem(title: "预警阈值 (≤\(lowThreshold)%)", action: nil, keyEquivalent: "")
+    let thresholdParent = NSMenuItem(title: L("预警阈值 (≤\(lowThreshold)%)", "Alert Threshold (≤\(lowThreshold)%)"), action: nil, keyEquivalent: "")
     thresholdParent.submenu = thresholdMenu
     menu.addItem(thresholdParent)
 
-    let demoWorkItem = NSMenuItem(title: "试看工作动画", action: #selector(menuToggleDemoWork), keyEquivalent: "")
+    let langMenu = NSMenu(title: L("语言 / Language", "Language / 语言"))
+    for (title, val) in [(L("跟随系统 (Auto)", "Auto"), "auto"), ("中文", "zh"), ("English", "en")] {
+      let item = NSMenuItem(title: title, action: #selector(menuSelectLocale(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = val
+      item.state = localePref == val ? .on : .off
+      langMenu.addItem(item)
+    }
+    let langParent = NSMenuItem(title: L("语言 / Language", "Language"), action: nil, keyEquivalent: "")
+    langParent.submenu = langMenu
+    menu.addItem(langParent)
+
+    let demoWorkItem = NSMenuItem(title: L("试看工作动画", "Preview Working Animation"), action: #selector(menuToggleDemoWork), keyEquivalent: "")
     demoWorkItem.target = self
     demoWorkItem.state = isDemoWorking ? .on : .off
     menu.addItem(demoWorkItem)
 
-    let demoWeakItem = NSMenuItem(title: "试看虚弱状态", action: #selector(menuToggleDemoWeak), keyEquivalent: "")
+    let demoWeakItem = NSMenuItem(title: L("试看虚弱状态", "Preview Weak State"), action: #selector(menuToggleDemoWeak), keyEquivalent: "")
     demoWeakItem.target = self
     demoWeakItem.state = isDemoWeak ? .on : .off
     menu.addItem(demoWeakItem)
 
-    let demoDeadItem = NSMenuItem(title: "试看死亡状态", action: #selector(menuToggleDemoDead), keyEquivalent: "")
+    let demoDeadItem = NSMenuItem(title: L("试看死亡状态", "Preview Exhausted State"), action: #selector(menuToggleDemoDead), keyEquivalent: "")
     demoDeadItem.target = self
     demoDeadItem.state = isDemoDead ? .on : .off
     menu.addItem(demoDeadItem)
 
     menu.addItem(NSMenuItem.separator())
 
-    let diagItem = NSMenuItem(title: "复制诊断信息", action: #selector(menuCopyDiagnostics), keyEquivalent: "")
+    let diagItem = NSMenuItem(title: L("复制诊断信息", "Copy Diagnostics"), action: #selector(menuCopyDiagnostics), keyEquivalent: "")
     diagItem.target = self
     menu.addItem(diagItem)
 
-    let closeItem = NSMenuItem(title: "关闭悬浮窗", action: #selector(menuClose), keyEquivalent: "")
+    let closeItem = NSMenuItem(title: L("关闭悬浮窗", "Quit HUD"), action: #selector(menuClose), keyEquivalent: "")
     closeItem.target = self
     menu.addItem(closeItem)
+  }
 
+  private func showContextMenu(with event: NSEvent) {
+    let menu = NSMenu(title: "Long-tigravity")
+    populateMenu(menu)
     NSMenu.popUpContextMenu(menu, with: event, for: webView)
   }
 
   @objc private func menuRefresh() {
     triggerFetch(force: true)
+  }
+
+  @objc private func menuSelectDisplayMode(_ sender: NSMenuItem) {
+    guard let mode = sender.representedObject as? String, ["pet", "both", "tray"].contains(mode) else { return }
+    displayMode = mode
+    mergeHudState(["displayMode": mode])
+    syncStatusItemVisibility()
+    syncVisibility(with: NSWorkspace.shared.frontmostApplication)
   }
 
   @objc private func menuSelectScale(_ sender: NSMenuItem) {
@@ -498,7 +708,15 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     guard [10, 15, 20].contains(val) else { return }
     lowThreshold = val
     UserDefaults.standard.set(val, forKey: "LongTigravityLowThreshold")
+    mergeHudState(["lowThreshold": val])
     pushLowThreshold()
+  }
+
+  @objc private func menuSelectLocale(_ sender: NSMenuItem) {
+    guard let val = sender.representedObject as? String, ["auto", "zh", "en"].contains(val) else { return }
+    localePref = val
+    mergeHudState(["locale": val])
+    pushLocale()
   }
 
   @objc private func menuCopyDiagnostics() {
@@ -506,6 +724,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     let report = [
       "Long-tigravity Diagnostics (macOS)",
       "PID: \(ProcessInfo.processInfo.processIdentifier)",
+      "DisplayMode: \(displayMode), Locale: \(localePref) (effective=\(effectiveLocale))",
       "Scale: \(String(format: "%.2f", hudScale))",
       "LowThreshold: \(lowThreshold)%",
       "Notifications: \(notificationsEnabled)",
@@ -513,6 +732,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
       "PetState: \(petState), ActiveRuns: \(activeRunCount)",
       "Fetcher: \(config.fetcherPath)",
       "ActivityFile: \(config.activityFilePath)",
+      "StateFile: \(config.stateFilePath)",
       "LastFetch: \(iso) (status=\(lastQuotaStatus))",
       "Quotas: \(lastQuotaSummary)",
     ].joined(separator: "\n")
@@ -520,7 +740,10 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     let pb = NSPasteboard.general
     pb.clearContents()
     pb.setString(report, forType: .string)
-    HudController.postSystemNotification(title: "Long-tigravity 诊断信息", message: "已复制脱敏诊断信息到剪贴板。")
+    HudController.postSystemNotification(
+      title: L("Long-tigravity 诊断信息", "Long-tigravity Diagnostics"),
+      message: L("已复制脱敏诊断信息到剪贴板。", "Copied redacted diagnostics to clipboard.")
+    )
   }
 
   @objc private func menuToggleDemoWork() {
@@ -616,19 +839,13 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
       targetScreen = screens.min { a, b in
         let ac = NSPoint(x: a.visibleFrame.midX, y: a.visibleFrame.midY)
         let bc = NSPoint(x: b.visibleFrame.midX, y: b.visibleFrame.midY)
-        let da = hypot(origin.x - ac.x, origin.y - ac.y)
-        let db = hypot(origin.x - bc.x, origin.y - bc.y)
-        return da < db
+        return hypot(origin.x - ac.x, origin.y - ac.y) < hypot(origin.x - bc.x, origin.y - bc.y)
       }
     }
     let vf = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-    let minX = vf.minX - size.width + 32
-    let maxX = vf.maxX - 32
-    let minY = vf.minY - size.height + 32
-    let maxY = vf.maxY - 32
     return NSPoint(
-      x: min(max(origin.x, minX), maxX),
-      y: min(max(origin.y, minY), maxY)
+      x: min(max(origin.x, vf.minX - size.width + 32), vf.maxX - 32),
+      y: min(max(origin.y, vf.minY - size.height + 32), vf.maxY - 32)
     )
   }
 
@@ -646,8 +863,18 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   }
 
   private func checkScheduledRefresh() {
-    guard panel.isVisible, !isFetching else { return }
-    let targetInterval = (activeRunCount > 0) ? config.workingRefreshSec : config.refreshSec
+    guard !isFetching else { return }
+    let targetInterval: TimeInterval
+    if displayMode == "tray" {
+      if isPaused { return }
+      targetInterval = (activeRunCount > 0) ? config.workingRefreshSec : config.refreshSec
+    } else if panel.isVisible {
+      targetInterval = (activeRunCount > 0) ? config.workingRefreshSec : config.refreshSec
+    } else {
+      if isPaused { return }
+      targetInterval = config.bgRefreshSec
+    }
+
     if let last = lastFetchDate {
       if Date().timeIntervalSince(last) >= targetInterval {
         triggerFetch(force: false)
@@ -669,6 +896,10 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   }
 
   private func syncVisibility(with frontmostApp: NSRunningApplication?) {
+    if displayMode == "tray" {
+      panel.orderOut(nil)
+      return
+    }
     if isPinned {
       panel.orderFrontRegardless()
       return
@@ -683,6 +914,8 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    pushLocale()
+    pushCustomSlots()
     pushHudScale()
     pushHudPaused()
     pushLowThreshold()
@@ -712,19 +945,25 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
         frame.origin = clampOriginToVisibleScreens(frame.origin, size: frame.size)
         panel.setFrame(frame, display: true)
       }
-
     case "refresh":
       triggerFetch(force: true)
-
     case "togglePin":
       menuTogglePin()
-
     case "close":
       menuClose()
-
     default:
       break
     }
+  }
+
+  private func pushLocale() {
+    let js = "window.__setLocale && window.__setLocale('\(effectiveLocale)');"
+    webView.evaluateJavaScript(js, completionHandler: nil)
+  }
+
+  private func pushCustomSlots() {
+    let js = "window.__setCustomSlots && window.__setCustomSlots(\(gaugeSlotsJson));"
+    webView.evaluateJavaScript(js, completionHandler: nil)
   }
 
   private func pushHudScale() {
@@ -782,10 +1021,10 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     let b64 = Data(jsonText.utf8).base64EncodedString()
     let js = "window.__applyBase64Quota && window.__applyBase64Quota('\(b64)');"
     webView.evaluateJavaScript(js, completionHandler: nil)
-    checkLowQuotaNotifications(jsonText)
+    checkQuotaNotificationsAndStatusText(jsonText)
   }
 
-  private func checkLowQuotaNotifications(_ jsonText: String) {
+  private func checkQuotaNotificationsAndStatusText(_ jsonText: String) {
     guard let data = jsonText.data(using: .utf8),
           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       return
@@ -797,8 +1036,14 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
       return
     }
 
+    let historyObj = root["history"] as? [String: Any]
+    let trendBuckets = historyObj?["buckets"] as? [String: Any]
+
     var summaryParts = [String]()
     let threshold = Double(lowThreshold)
+    var g5hPct: Double?
+    var c5hPct: Double?
+    var hasLowAlert = false
 
     for bucket in quotas {
       guard let id = bucket["id"] as? String,
@@ -808,30 +1053,60 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
       let pctText = pct.rounded() == pct ? "\(Int(pct))%" : String(format: "%.1f%%", pct)
       summaryParts.append("\(id)=\(pctText)")
 
+      if pct <= threshold { hasLowAlert = true }
+      if id == "gemini-5h" { g5hPct = pct }
+      else if id == "3p-5h" { c5hPct = pct }
+
       let resetAt = (bucket["resetAt"] as? String) ?? ""
       let alertKey = "\(id)|\(resetAt)"
       let group = (bucket["group"] as? String) ?? id
       let win = (bucket["window"] as? String) ?? ""
+      let label = win.isEmpty ? group : "\(group) \(win)"
 
       if notificationsEnabled {
         if let prevPct = lastBucketPercents[id],
            id == "gemini-5h" || id == "gemini-weekly",
            (prevPct <= threshold && pct >= 90.0) || (pct - prevPct >= 50.0 && pct >= 80.0) {
-          let label = win.isEmpty ? group : "\(group) \(win)"
+          alertedBurnBuckets = alertedBurnBuckets.filter { !$0.hasPrefix("\(id)|") }
           HudController.postSystemNotification(
-            title: "Long-tigravity 额度已恢复",
-            message: "\(label) 额度已重置恢复至 \(pctText)，小宠满血复活！"
+            title: L("Long-tigravity 额度已恢复", "Long-tigravity Quota Restored"),
+            message: L("\(label) 额度已重置恢复至 \(pctText)，小宠满血复活！", "\(label) reset to \(pctText). Ready to go!")
           )
         }
 
         if pct <= threshold {
           if !alertedLowBuckets.contains(alertKey) {
             alertedLowBuckets.insert(alertKey)
-            let body = "\(group) \(win) 仅剩 \(pctText)，请留意额度消耗。"
-            HudController.postSystemNotification(title: "Long-tigravity 额度预警", message: body)
+            HudController.postSystemNotification(
+              title: L("Long-tigravity 额度预警", "Long-tigravity Low Quota"),
+              message: L("\(label) 仅剩 \(pctText)，请留意额度消耗。", "\(label) is down to \(pctText).")
+            )
           }
-        } else if pct > threshold + 5.0 {
-          alertedLowBuckets = alertedLowBuckets.filter { !$0.hasPrefix("\(id)|") }
+        } else {
+          if pct > threshold + 5.0 {
+            alertedLowBuckets = alertedLowBuckets.filter { !$0.hasPrefix("\(id)|") }
+          }
+          // Predictive burn-rate alert (ETA <= 30m before reset)
+          if let trend = trendBuckets?[id] as? [String: Any],
+             let willExhaust = trend["willExhaustBeforeReset"] as? Bool {
+            if willExhaust,
+               let etaMin = (trend["etaMinutes"] as? NSNumber)?.doubleValue,
+               etaMin > 0, etaMin <= 30.0 {
+              if !alertedBurnBuckets.contains(alertKey) {
+                alertedBurnBuckets.insert(alertKey)
+                let roundedEta = max(1, Int(etaMin.rounded()))
+                HudController.postSystemNotification(
+                  title: L("Long-tigravity 消耗过快预警", "Long-tigravity Fast Burn Alert"),
+                  message: L(
+                    "\(label) 按当前速度约 \(roundedEta) 分钟后耗尽（当前 \(pctText)），建议控制用量或切换模型。",
+                    "\(label) may exhaust in ~\(roundedEta)m at current rate (\(pctText) left)."
+                  )
+                )
+              }
+            } else if !willExhaust || ((trend["etaMinutes"] as? NSNumber)?.doubleValue ?? 999) > 45.0 {
+              alertedBurnBuckets = alertedBurnBuckets.filter { !$0.hasPrefix("\(id)|") }
+            }
+          }
         }
       }
 
@@ -841,6 +1116,16 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     if !summaryParts.isEmpty {
       lastQuotaSummary = summaryParts.joined(separator: ", ")
     }
+
+    var compactParts = [String]()
+    if let g = g5hPct { compactParts.append("G\(Int(g.rounded()))%") }
+    if let c = c5hPct { compactParts.append("C\(Int(c.rounded()))%") }
+    if compactParts.isEmpty, let first = quotas.first, let p = first["remainingPercent"] as? Double {
+      compactParts.append("\(Int(p.rounded()))%")
+    }
+    let prefix = hasLowAlert ? "⚠ " : ""
+    lastCompactStatusText = compactParts.isEmpty ? "LT" : "\(prefix)\(compactParts.joined(separator: " "))"
+    statusItem?.button?.title = lastCompactStatusText
   }
 
   nonisolated private static func postSystemNotification(title: String, message: String) {
@@ -930,7 +1215,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
     req.setValue("1", forHTTPHeaderField: "Connect-Protocol-Version")
     req.setValue(csrfToken, forHTTPHeaderField: "x-antigravity-csrf-token")
-    req.httpBody = Data("{\"pageSize\":10,\"includeArchived\":false}".utf8)
+    req.httpBody = Data("{\"pageSize\":50,\"includeArchived\":false}".utf8)
 
     let sem = DispatchSemaphore(value: 0)
     final class Box: @unchecked Sendable {
@@ -1005,9 +1290,15 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     let nodePath = config.nodePath
     let fetcherPath = config.fetcherPath
     let homeDir = NSHomeDirectory()
+    let failMsg = L("刷新额度超时或进程异常", "Quota refresh timed out or failed")
 
     DispatchQueue.global(qos: .utility).async { [weak self] in
-      let resultJson = HudController.runFetchProcess(nodePath: nodePath, fetcherPath: fetcherPath, homeDir: homeDir)
+      let resultJson = HudController.runFetchProcess(
+        nodePath: nodePath,
+        fetcherPath: fetcherPath,
+        homeDir: homeDir,
+        force: force
+      )
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         self.isFetching = false
@@ -1016,7 +1307,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
         if let json = resultJson {
           self.pushQuotaJson(json)
         } else {
-          self.pushQuotaJson("{\"status\":\"error\",\"quotas\":[],\"message\":\"刷新额度超时或进程异常\"}")
+          self.pushQuotaJson("{\"status\":\"error\",\"quotas\":[],\"message\":\"\(failMsg)\"}")
         }
         if self.pendingTaskEndRefresh {
           self.pendingTaskEndRefresh = false
@@ -1028,10 +1319,15 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     }
   }
 
-  nonisolated private static func runFetchProcess(nodePath: String, fetcherPath: String, homeDir: String) -> String? {
+  nonisolated private static func runFetchProcess(
+    nodePath: String,
+    fetcherPath: String,
+    homeDir: String,
+    force: Bool
+  ) -> String? {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: nodePath)
-    process.arguments = [fetcherPath, "--fetch-quota"]
+    process.arguments = force ? [fetcherPath, "--fetch-quota", "--force"] : [fetcherPath, "--fetch-quota"]
 
     var env = ProcessInfo.processInfo.environment
     let currentPath = env["PATH"] ?? "/usr/bin:/bin"

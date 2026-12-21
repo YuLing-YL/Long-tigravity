@@ -150,7 +150,23 @@ async function loadPetSpritesDataUris() {
   return { sprites, format };
 }
 
+async function syncPluginManifestVersion(appVersion) {
+  const manifestPath = path.join(rootDir, "long-tigravity", "plugin.json");
+  const raw = await fs.readFile(manifestPath, "utf8");
+  const manifest = JSON.parse(raw);
+  if (manifest.version !== appVersion) {
+    manifest.version = appVersion;
+    await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+    console.log(`Synced plugin.json version -> ${appVersion}`);
+  }
+}
+
 async function main() {
+  const pkg = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
+  const appVersion = String(pkg.version || "1.2.0");
+  await syncPluginManifestVersion(appVersion);
+  const versionDefine = { __APP_VERSION__: JSON.stringify(appVersion) };
+
   await fs.mkdir(distDir, { recursive: true });
 
   // 1. Bundle the MCP stdio server, lightweight quota fetcher, and non-blocking lifecycle activity hook
@@ -165,6 +181,8 @@ async function main() {
       format: "cjs",
       target: "node20",
       outfile: serverOut,
+      minify: true,
+      define: versionDefine,
       sourcemap: false,
       logLevel: "warning",
     }),
@@ -175,6 +193,8 @@ async function main() {
       format: "cjs",
       target: "node20",
       outfile: fetcherOut,
+      minify: true,
+      define: versionDefine,
       sourcemap: false,
       logLevel: "warning",
     }),
@@ -185,6 +205,8 @@ async function main() {
       format: "cjs",
       target: "node20",
       outfile: hookOut,
+      minify: true,
+      define: versionDefine,
       sourcemap: false,
       logLevel: "warning",
     }),
@@ -204,7 +226,8 @@ async function main() {
     format: "iife",
     target: "es2020",
     write: false,
-    minify: false,
+    minify: true,
+    define: versionDefine,
     logLevel: "warning",
   });
 
@@ -235,7 +258,8 @@ async function main() {
       format: "iife",
       target: "es2020",
       write: false,
-      minify: false,
+      minify: true,
+      define: versionDefine,
       logLevel: "warning",
     }),
   ]);
