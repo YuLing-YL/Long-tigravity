@@ -95,6 +95,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
 
   private var isPinned = false
   private var isDemoWorking = false
+  private var isDemoOverdrive = false
   private var isDemoWeak = false
   private var isDemoDead = false
   private var isPaused = false
@@ -103,6 +104,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   private var lowThreshold: Int = 15
   private var displayMode: String = "pet"
   private var localePref: String = "auto"
+  private var petSkin: String = "yellow"
   private var gaugeSlotsJson: String = "null"
   private var lastStateFileMtime: Date?
 
@@ -229,6 +231,12 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
       migrationPatch["locale"] = localePref
     }
 
+    if let skin = stateDict["petSkin"] as? String, ["yellow", "gemini"].contains(skin) {
+      petSkin = skin
+    } else if initialMigration {
+      migrationPatch["petSkin"] = petSkin
+    }
+
     if let slots = stateDict["gaugeSlots"] as? [[String: Any]], slots.count == 4,
        let data = try? JSONSerialization.data(withJSONObject: slots),
        let jsonStr = String(data: data, encoding: .utf8) {
@@ -260,6 +268,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     let prevThreshold = lowThreshold
     let prevMode = displayMode
     let prevLocale = effectiveLocale
+    let prevSkin = petSkin
     let prevSlots = gaugeSlotsJson
 
     let stateDict = readHudStateDict()
@@ -271,6 +280,9 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     }
     if let loc = stateDict["locale"] as? String, ["auto", "zh", "en"].contains(loc) {
       localePref = loc
+    }
+    if let skin = stateDict["petSkin"] as? String, ["yellow", "gemini"].contains(skin) {
+      petSkin = skin
     }
     if let slots = stateDict["gaugeSlots"] as? [[String: Any]], slots.count == 4,
        let data = try? JSONSerialization.data(withJSONObject: slots),
@@ -286,6 +298,9 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     }
     if prevLocale != effectiveLocale {
       pushLocale()
+    }
+    if prevSkin != petSkin {
+      pushPetSkin()
     }
     if prevSlots != gaugeSlotsJson {
       pushCustomSlots()
@@ -555,6 +570,25 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     refreshItem.isEnabled = !isFetching
     menu.addItem(refreshItem)
 
+    // Consolidated Settings submenu
+    let settingsMenu = NSMenu(title: L("设置", "Settings"))
+    settingsMenu.autoenablesItems = false
+
+    let skinMenu = NSMenu(title: L("形象", "Appearance"))
+    for (title, skin) in [
+      (L("黄色奶龙（默认）", "Yellow Nailong (Default)"), "yellow"),
+      (L("Gemini 彩色奶龙", "Gemini Rainbow Nailong"), "gemini"),
+    ] {
+      let item = NSMenuItem(title: title, action: #selector(menuSelectPetSkin(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = skin
+      item.state = petSkin == skin ? .on : .off
+      skinMenu.addItem(item)
+    }
+    let skinParent = NSMenuItem(title: L("形象", "Appearance"), action: nil, keyEquivalent: "")
+    skinParent.submenu = skinMenu
+    settingsMenu.addItem(skinParent)
+
     let modeMenu = NSMenu(title: L("显示模式", "Display Mode"))
     for (title, mode) in [
       (L("桌宠悬浮", "Floating Pet"), "pet"),
@@ -569,7 +603,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     }
     let modeParent = NSMenuItem(title: L("显示模式", "Display Mode"), action: nil, keyEquivalent: "")
     modeParent.submenu = modeMenu
-    menu.addItem(modeParent)
+    settingsMenu.addItem(modeParent)
 
     let sizeMenu = NSMenu(title: L("悬浮窗大小", "HUD Size"))
     for (title, tag, scaleVal) in [
@@ -585,17 +619,19 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     }
     let sizeParent = NSMenuItem(title: L("悬浮窗大小", "HUD Size"), action: nil, keyEquivalent: "")
     sizeParent.submenu = sizeMenu
-    menu.addItem(sizeParent)
+    settingsMenu.addItem(sizeParent)
 
     let pinItem = NSMenuItem(title: L("始终置顶", "Always on Top"), action: #selector(menuTogglePin), keyEquivalent: "")
     pinItem.target = self
     pinItem.state = isPinned ? .on : .off
-    menu.addItem(pinItem)
+    settingsMenu.addItem(pinItem)
 
     let pauseItem = NSMenuItem(title: L("暂停动画（省电）", "Pause Animations (Low Power)"), action: #selector(menuTogglePaused), keyEquivalent: "")
     pauseItem.target = self
     pauseItem.state = isPaused ? .on : .off
-    menu.addItem(pauseItem)
+    settingsMenu.addItem(pauseItem)
+
+    settingsMenu.addItem(NSMenuItem.separator())
 
     let alertsItem = NSMenuItem(
       title: L("低额度与消耗预警 (≤\(lowThreshold)%)", "Low & Burn-Rate Alerts (≤\(lowThreshold)%)"),
@@ -604,7 +640,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     )
     alertsItem.target = self
     alertsItem.state = notificationsEnabled ? .on : .off
-    menu.addItem(alertsItem)
+    settingsMenu.addItem(alertsItem)
 
     let thresholdMenu = NSMenu(title: L("预警阈值", "Alert Threshold"))
     for val in [10, 15, 20] {
@@ -616,7 +652,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     }
     let thresholdParent = NSMenuItem(title: L("预警阈值 (≤\(lowThreshold)%)", "Alert Threshold (≤\(lowThreshold)%)"), action: nil, keyEquivalent: "")
     thresholdParent.submenu = thresholdMenu
-    menu.addItem(thresholdParent)
+    settingsMenu.addItem(thresholdParent)
 
     let langMenu = NSMenu(title: L("语言 / Language", "Language / 语言"))
     for (title, val) in [(L("跟随系统 (Auto)", "Auto"), "auto"), ("中文", "zh"), ("English", "en")] {
@@ -628,22 +664,38 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     }
     let langParent = NSMenuItem(title: L("语言 / Language", "Language"), action: nil, keyEquivalent: "")
     langParent.submenu = langMenu
-    menu.addItem(langParent)
+    settingsMenu.addItem(langParent)
 
+    settingsMenu.addItem(NSMenuItem.separator())
+
+    let previewMenu = NSMenu(title: L("试看动画", "Preview Animations"))
     let demoWorkItem = NSMenuItem(title: L("试看工作动画", "Preview Working Animation"), action: #selector(menuToggleDemoWork), keyEquivalent: "")
     demoWorkItem.target = self
     demoWorkItem.state = isDemoWorking ? .on : .off
-    menu.addItem(demoWorkItem)
+    previewMenu.addItem(demoWorkItem)
+
+    let demoOverdriveItem = NSMenuItem(title: L("试看努力打工 (≥2任务)", "Preview Overdrive (≥2 Tasks)"), action: #selector(menuToggleDemoOverdrive), keyEquivalent: "")
+    demoOverdriveItem.target = self
+    demoOverdriveItem.state = isDemoOverdrive ? .on : .off
+    previewMenu.addItem(demoOverdriveItem)
 
     let demoWeakItem = NSMenuItem(title: L("试看虚弱状态", "Preview Weak State"), action: #selector(menuToggleDemoWeak), keyEquivalent: "")
     demoWeakItem.target = self
     demoWeakItem.state = isDemoWeak ? .on : .off
-    menu.addItem(demoWeakItem)
+    previewMenu.addItem(demoWeakItem)
 
     let demoDeadItem = NSMenuItem(title: L("试看死亡状态", "Preview Exhausted State"), action: #selector(menuToggleDemoDead), keyEquivalent: "")
     demoDeadItem.target = self
     demoDeadItem.state = isDemoDead ? .on : .off
-    menu.addItem(demoDeadItem)
+    previewMenu.addItem(demoDeadItem)
+
+    let previewParent = NSMenuItem(title: L("试看动画", "Preview Animations"), action: nil, keyEquivalent: "")
+    previewParent.submenu = previewMenu
+    settingsMenu.addItem(previewParent)
+
+    let settingsParent = NSMenuItem(title: L("设置", "Settings"), action: nil, keyEquivalent: "")
+    settingsParent.submenu = settingsMenu
+    menu.addItem(settingsParent)
 
     menu.addItem(NSMenuItem.separator())
 
@@ -719,12 +771,19 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     pushLocale()
   }
 
+  @objc private func menuSelectPetSkin(_ sender: NSMenuItem) {
+    guard let skin = sender.representedObject as? String, ["yellow", "gemini"].contains(skin) else { return }
+    petSkin = skin
+    mergeHudState(["petSkin": skin])
+    pushPetSkin()
+  }
+
   @objc private func menuCopyDiagnostics() {
     let iso = lastFetchDate.map { ISO8601DateFormatter().string(from: $0) } ?? "none"
     let report = [
       "Long-tigravity Diagnostics (macOS)",
       "PID: \(ProcessInfo.processInfo.processIdentifier)",
-      "DisplayMode: \(displayMode), Locale: \(localePref) (effective=\(effectiveLocale))",
+      "DisplayMode: \(displayMode), PetSkin: \(petSkin), Locale: \(localePref) (effective=\(effectiveLocale))",
       "Scale: \(String(format: "%.2f", hudScale))",
       "LowThreshold: \(lowThreshold)%",
       "Notifications: \(notificationsEnabled)",
@@ -749,6 +808,11 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   @objc private func menuToggleDemoWork() {
     isDemoWorking.toggle()
     pushDemoWorkingState()
+  }
+
+  @objc private func menuToggleDemoOverdrive() {
+    isDemoOverdrive.toggle()
+    pushDemoOverdriveState()
   }
 
   @objc private func menuToggleDemoWeak() {
@@ -914,6 +978,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    pushPetSkin()
     pushLocale()
     pushCustomSlots()
     pushHudScale()
@@ -921,6 +986,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     pushLowThreshold()
     pushHudState(loading: isFetching, cooldownSec: 0)
     pushDemoWorkingState()
+    pushDemoOverdriveState()
     pushDemoWeakState()
     pushDemoDeadState()
     pushPetState()
@@ -954,6 +1020,11 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     default:
       break
     }
+  }
+
+  private func pushPetSkin() {
+    let js = "window.__setPetSkin && window.__setPetSkin('\(petSkin)');"
+    webView.evaluateJavaScript(js, completionHandler: nil)
   }
 
   private func pushLocale() {
@@ -993,6 +1064,11 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
 
   private func pushDemoWorkingState() {
     let js = "window.__setDemoWorking && window.__setDemoWorking(\(isDemoWorking ? "true" : "false"));"
+    webView.evaluateJavaScript(js, completionHandler: nil)
+  }
+
+  private func pushDemoOverdriveState() {
+    let js = "window.__setDemoOverdrive && window.__setDemoOverdrive(\(isDemoOverdrive ? "true" : "false"));"
     webView.evaluateJavaScript(js, completionHandler: nil)
   }
 

@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 
-const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.2.0";
+const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.3.0";
 const app = new App({ name: "Long-tigravity", version: APP_VERSION }, {});
 
 function detectInitialLocale() {
@@ -66,6 +66,9 @@ const I18N = {
     convEmpty: "暂无已归因的会话消耗记录。",
     convSamples: (n) => `${n} 次采样`,
     settingsSummary: "悬浮窗设置与圆环槽位配置",
+    skinLabel: "小宠形象",
+    skinYellow: "黄色奶龙（默认）",
+    skinGemini: "Gemini 彩色奶龙",
     thresholdLabel: "预警阈值",
     modeLabel: "显示模式",
     modePet: "桌宠悬浮",
@@ -137,6 +140,9 @@ const I18N = {
     convEmpty: "No attributed conversation drops recorded yet.",
     convSamples: (n) => `${n} samples`,
     settingsSummary: "HUD Settings & Ring Slot Mapping",
+    skinLabel: "Pet Appearance",
+    skinYellow: "Yellow Nailong",
+    skinGemini: "Gemini Rainbow",
     thresholdLabel: "Alert Threshold",
     modeLabel: "Display Mode",
     modePet: "Floating Pet",
@@ -171,6 +177,7 @@ const state = {
     lowThreshold: 15,
     displayMode: "pet",
     locale: "auto",
+    petSkin: "yellow",
     gaugeSlots: null,
   },
 };
@@ -205,6 +212,11 @@ const el = {
   convNote: document.getElementById("qm-conv-note"),
   convList: document.getElementById("qm-conv-list"),
   settingsSummary: document.getElementById("qm-settings-summary"),
+  skinLabel: document.getElementById("qm-skin-label"),
+  skinYellowBtn: document.getElementById("qm-skin-yellow"),
+  skinGeminiBtn: document.getElementById("qm-skin-gemini"),
+  skinYellowName: document.getElementById("qm-skin-yellow-name"),
+  skinGeminiName: document.getElementById("qm-skin-gemini-name"),
   thresholdLabel: document.getElementById("qm-threshold-label"),
   thresholdSelect: document.getElementById("qm-threshold-select"),
   modeLabel: document.getElementById("qm-mode-label"),
@@ -235,6 +247,9 @@ function applyStaticLocale() {
   el.convSummary.textContent = s.convSummary;
   el.convNote.textContent = s.convNote;
   el.settingsSummary.textContent = s.settingsSummary;
+  el.skinLabel.textContent = s.skinLabel;
+  el.skinYellowName.textContent = s.skinYellow;
+  el.skinGeminiName.textContent = s.skinGemini;
   el.thresholdLabel.textContent = s.thresholdLabel;
   el.modeLabel.textContent = s.modeLabel;
   el.modeSelect.options[0].textContent = s.modePet;
@@ -527,6 +542,9 @@ function renderSlotConfigRows(quotas) {
     ? state.preferences.gaugeSlots
     : Array.from({ length: 4 }, () => ({ bucketId: "auto", label: "" }));
 
+  const activeSkin = state.preferences?.petSkin === "gemini" ? "gemini" : "yellow";
+  el.skinYellowBtn.classList.toggle("is-active", activeSkin === "yellow");
+  el.skinGeminiBtn.classList.toggle("is-active", activeSkin === "gemini");
   el.thresholdSelect.value = String(state.preferences?.lowThreshold || 15);
   el.modeSelect.value = state.preferences?.displayMode || "pet";
 
@@ -891,9 +909,24 @@ el.langBtn.addEventListener("click", () => {
   void saveHudPreferences({ locale: nextLocale }, { refreshAfter: true });
 });
 
+el.skinYellowBtn.addEventListener("click", () => {
+  state.preferences.petSkin = "yellow";
+  el.skinYellowBtn.classList.add("is-active");
+  el.skinGeminiBtn.classList.remove("is-active");
+  void saveHudPreferences({ petSkin: "yellow" });
+});
+
+el.skinGeminiBtn.addEventListener("click", () => {
+  state.preferences.petSkin = "gemini";
+  el.skinGeminiBtn.classList.add("is-active");
+  el.skinYellowBtn.classList.remove("is-active");
+  void saveHudPreferences({ petSkin: "gemini" });
+});
+
 el.settingsSaveBtn.addEventListener("click", () => {
   const lowThreshold = Number(el.thresholdSelect.value);
   const displayMode = el.modeSelect.value;
+  const petSkin = state.preferences?.petSkin === "gemini" ? "gemini" : "yellow";
   const gaugeSlots = Array.from({ length: 4 }, (_, i) => {
     const sel = el.slotRows.querySelector(`select[data-slot-index="${i}"]`);
     const inp = el.slotRows.querySelector(`input[data-slot-label-index="${i}"]`);
@@ -905,6 +938,7 @@ el.settingsSaveBtn.addEventListener("click", () => {
   const isAllAuto = gaugeSlots.every((slot) => slot.bucketId === "auto" && !slot.label);
   void saveHudPreferences(
     {
+      petSkin,
       lowThreshold: [10, 15, 20].includes(lowThreshold) ? lowThreshold : 15,
       displayMode: ["pet", "both", "tray"].includes(displayMode) ? displayMode : "pet",
       gaugeSlots: isAllAuto ? null : gaugeSlots,
@@ -915,7 +949,7 @@ el.settingsSaveBtn.addEventListener("click", () => {
 
 el.settingsResetBtn.addEventListener("click", () => {
   void saveHudPreferences(
-    { lowThreshold: 15, displayMode: "pet", gaugeSlots: null },
+    { petSkin: "yellow", lowThreshold: 15, displayMode: "pet", gaugeSlots: null },
     { refreshAfter: true },
   );
 });

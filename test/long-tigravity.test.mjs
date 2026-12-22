@@ -17,6 +17,7 @@ import {
 import {
   mergeHudStateSync,
   normalizeGaugeSlots,
+  normalizePetSkin,
   readHudStateSync,
   resolveEffectiveLocale,
 } from "../src/hud-state.mjs";
@@ -97,7 +98,7 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.equal(mcpConfig.mcpServers.quota.env?.QUOTA_SNAPSHOT_CACHE_FILE, "${PLUGIN_DATA}/last-snapshot.json");
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
   assert.equal(manifest.version, pkg.version);
-  assert.equal(manifest.version, "1.2.0");
+  assert.equal(manifest.version, "1.3.0");
 
   const hooksPath = path.join(pluginDir, "hooks.json");
   assert.ok(fs.existsSync(hooksPath), "Safe PreInvocation/Stop hooks.json must exist");
@@ -130,6 +131,7 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.ok(fs.existsSync(path.join(rootDir, ".github", "workflows", "release.yml")));
 
   const petSpriteDir = path.join(rootDir, "src", "hud", "pet");
+  const petGeminiDir = path.join(rootDir, "src", "hud", "pet-gemini");
   for (const name of [
     "idle_stand.png",
     "idle_blink.png",
@@ -172,6 +174,7 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
     "work_redhead_2.png",
   ]) {
     assert.ok(fs.existsSync(path.join(petSpriteDir, name)), `Missing pet sprite: ${name}`);
+    assert.ok(fs.existsSync(path.join(petGeminiDir, name)), `Missing Gemini pet sprite: ${name}`);
   }
 
   const hudHtml = fs.readFileSync(path.join(pluginDir, "dist", "hud.html"), "utf8");
@@ -188,6 +191,11 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.match(hudHtml, /__setLowThreshold/);
   assert.match(hudHtml, /__setLocale/);
   assert.match(hudHtml, /__setCustomSlots/);
+  assert.match(hudHtml, /__PET_SKINS/);
+  assert.match(hudHtml, /__setPetSkin/);
+  assert.match(hudHtml, /__setDemoOverdrive/);
+  assert.match(hudHtml, /is-overdrive/);
+  assert.match(hudHtml, /hud-pet-effort/);
   assert.match(hudHtml, /mergeSnapshotWithFallback/);
   assert.match(hudHtml, /idle_dance_1/);
   assert.match(hudHtml, /idle_zen/);
@@ -223,6 +231,13 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   const skillHud = fs.readFileSync(path.join(pluginDir, "skills", "quota-hud", "SKILL.md"), "utf8");
   assert.match(skillHud, /long-tigravity_quota/);
   assert.match(skillHud, /右键/);
+
+  const appHtml = fs.readFileSync(path.join(pluginDir, "dist", "app.html"), "utf8");
+  assert.match(appHtml, /qm-skin-card/);
+  assert.match(appHtml, /data-skin="yellow"/);
+  assert.match(appHtml, /data-skin="gemini"/);
+  assert.doesNotMatch(appHtml, /__INLINE_SKIN_YELLOW_URI__/);
+  assert.doesNotMatch(appHtml, /__INLINE_SKIN_GEMINI_URI__/);
 });
 
 test("activity-hook.cjs records active state on start, clears on stop, and fails open safely", async () => {
@@ -766,6 +781,10 @@ test("hud-state performs atomic read-merge-write without clobbering unrelated fi
     assert.equal(normalizeGaugeSlots([{ bucketId: "a" }]), null);
     assert.equal(resolveEffectiveLocale("auto", { LANG: "zh_CN.UTF-8" }), "zh");
     assert.equal(resolveEffectiveLocale("auto", { LANG: "en_US.UTF-8" }), "en");
+    assert.equal(normalizePetSkin("gemini"), "gemini");
+    assert.equal(normalizePetSkin("unknown"), "yellow");
+    mergeHudStateSync(stateFile, { petSkin: "gemini" });
+    assert.equal(readHudStateSync(stateFile).petSkin, "gemini");
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
@@ -1027,7 +1046,7 @@ test("activity-hook records sessions metadata and MCP server exposes get_quota_s
       capabilities: {},
       clientInfo: { name: "test", version: "1.0.0" },
     });
-    assert.equal(init.serverInfo.version, "1.2.0");
+    assert.equal(init.serverInfo.version, "1.3.0");
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} })}\n`);
 
     const list = await rpc("tools/list");
@@ -1037,12 +1056,13 @@ test("activity-hook records sessions metadata and MCP server exposes get_quota_s
 
     const upd = await rpc("tools/call", {
       name: "update_hud_preferences",
-      arguments: { locale: "en", lowThreshold: 20, displayMode: "tray" },
+      arguments: { locale: "en", lowThreshold: 20, displayMode: "tray", petSkin: "gemini" },
     });
     assert.equal(upd.structuredContent.ok, true);
     assert.equal(upd.structuredContent.preferences.locale, "en");
     assert.equal(upd.structuredContent.preferences.lowThreshold, 20);
     assert.equal(upd.structuredContent.preferences.displayMode, "tray");
+    assert.equal(upd.structuredContent.preferences.petSkin, "gemini");
 
     const status = await rpc("tools/call", { name: "get_quota_status", arguments: {} });
     assert.equal(status.structuredContent.lowThreshold, 20);
@@ -1053,9 +1073,14 @@ test("activity-hook records sessions metadata and MCP server exposes get_quota_s
   }
 });
 
-test("Windows HUD C# source stays in sync with v1.2.0 features", () => {
+test("macOS and Windows HUD sources stay in sync with v1.3.0 features", () => {
+  const macSwift = fs.readFileSync(path.join(rootDir, "src", "hud", "mac", "QuotaHud.swift"), "utf8");
   const appCs = fs.readFileSync(path.join(rootDir, "src", "hud", "win", "App.xaml.cs"), "utf8");
   const mainCs = fs.readFileSync(path.join(rootDir, "src", "hud", "win", "MainWindow.xaml.cs"), "utf8");
+  assert.match(macSwift, /L\("设置", "Settings"\)/);
+  assert.match(macSwift, /petSkin/);
+  assert.match(macSwift, /__setPetSkin/);
+  assert.match(macSwift, /__setDemoOverdrive/);
   assert.match(appCs, /--bg-refresh-sec/);
   assert.match(mainCs, /pageSize\\":50/);
   assert.match(mainCs, /ContextMenuStrip/);
@@ -1063,5 +1088,8 @@ test("Windows HUD C# source stays in sync with v1.2.0 features", () => {
   assert.match(mainCs, /gaugeSlots/);
   assert.match(mainCs, /__setLocale/);
   assert.match(mainCs, /__setCustomSlots/);
+  assert.match(mainCs, /__setPetSkin/);
+  assert.match(mainCs, /__setDemoOverdrive/);
+  assert.match(mainCs, /L\("设置", "Settings"\)/);
   assert.match(mainCs, /TruncateNotifyText/);
 });

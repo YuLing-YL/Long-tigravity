@@ -30,6 +30,7 @@
 - `scripts/sprites/extract-dance-and-poses.swift`：提取「奶蛙摇」6 帧序列与「盘腿打坐 / 抱臂」
 - `scripts/sprites/make-drag-sprites.swift`：抠出休闲与西装两种「被拎起来」悬空图
 - `scripts/sprites/cutout-weak-sprites.swift`：生成 `<15%` 虚弱待机/打工/拖拽、以及 `0%` 倒地死亡与倒下/爬起过渡关键帧（含半透明灵魂提取与西装内衬修补）
+- `scripts/sprites/make-gemini-skin.swift`：基于 `src/hud/pet/*.png` 全部 39 帧生成「Gemini 彩色奶龙」极光流彩渐变形象至 `src/hud/pet-gemini/`（精准着色暖黄皮肤并保留 3D 光影、肚皮、绿眼、西装、领带与木桌）
 
 修改 `src/` 或 `src/hud/pet/` 后运行以下命令重新打包并重启悬浮窗即可生效：
 

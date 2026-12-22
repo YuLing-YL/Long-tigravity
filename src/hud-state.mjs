@@ -5,12 +5,14 @@ import path from "node:path";
 export const ALLOWED_LOW_THRESHOLDS = [10, 15, 20];
 export const ALLOWED_DISPLAY_MODES = ["pet", "both", "tray"];
 export const ALLOWED_LOCALES = ["auto", "zh", "en"];
+export const ALLOWED_PET_SKINS = ["yellow", "gemini"];
 
 export const DEFAULT_HUD_PREFERENCES = {
   desiredOpen: false,
   lowThreshold: 15,
   displayMode: "pet",
   locale: "auto",
+  petSkin: "yellow",
   gaugeSlots: null,
 };
 
@@ -55,6 +57,14 @@ export function resolveEffectiveLocale(localePref, env = process.env) {
   return "en";
 }
 
+export function normalizePetSkin(val) {
+  if (typeof val === "string") {
+    const trimmed = val.trim().toLowerCase();
+    if (ALLOWED_PET_SKINS.includes(trimmed)) return trimmed;
+  }
+  return DEFAULT_HUD_PREFERENCES.petSkin;
+}
+
 export function normalizeGaugeSlots(slots) {
   if (!Array.isArray(slots) || slots.length !== 4) return null;
   const normalized = slots.map((entry) => {
@@ -78,6 +88,7 @@ function normalizeHudState(raw) {
     lowThreshold: normalizeLowThreshold(obj.lowThreshold),
     displayMode: normalizeDisplayMode(obj.displayMode),
     locale: normalizeLocale(obj.locale),
+    petSkin: normalizePetSkin(obj.petSkin),
     gaugeSlots: normalizeGaugeSlots(obj.gaugeSlots),
   };
 }
@@ -137,6 +148,9 @@ function applyHudStatePatch(prevObj, patch = {}) {
   }
   if (patch.locale !== undefined) {
     next.locale = normalizeLocale(patch.locale);
+  }
+  if (patch.petSkin !== undefined) {
+    next.petSkin = normalizePetSkin(patch.petSkin);
   }
   if (patch.gaugeSlots !== undefined) {
     next.gaugeSlots = patch.gaugeSlots === null ? null : normalizeGaugeSlots(patch.gaugeSlots);

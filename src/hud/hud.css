@@ -142,6 +142,14 @@ body {
   animation: none;
 }
 
+/* ≥2 任务努力打工：高频前倾敲击律动 + 专注能量光晕 */
+.hud-pet-rig.is-working.is-overdrive {
+  animation: pet-overdrive-grind 0.24s ease-in-out infinite;
+}
+.hud-pet-rig.is-working.is-overdrive .hud-pet-layer {
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.55)) drop-shadow(0 4px 8px rgba(0, 0, 0, 0.28));
+}
+
 /* 虚弱工作：极疲惫的缓慢沉肩喘息 */
 .hud-pet-rig.is-weak-working {
   animation: pet-weak-work-breathe 3.6s ease-in-out infinite;
@@ -304,6 +312,11 @@ body {
   100% { transform: translateX(0); }
 }
 
+@keyframes pet-overdrive-grind {
+  0%, 100% { transform: translateX(-0.8px) rotate(0.9deg) scale(1.01, 0.99); }
+  50% { transform: translateX(0.8px) rotate(2.1deg) scale(1.02, 0.985); }
+}
+
 @keyframes pet-land-bounce {
   0% { transform: translateY(-4px) scale(0.96, 1.05); }
   45% { transform: translateY(2px) scale(1.07, 0.91); }
@@ -420,6 +433,144 @@ body {
   0% { opacity: 0; transform: translate(0, 4px) scale(0.55); }
   25% { opacity: 0.65; transform: translate(-2px, -3px) scale(0.95); }
   100% { opacity: 0; transform: translate(-5px, -14px) scale(1.35); }
+}
+
+/* ≥2 任务努力打工特效层：飞汗、键盘火花与专注速度线 */
+.hud-pet-effort {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 16;
+  transition: opacity 0.16s ease;
+}
+
+.hud-pet-stage.is-overdrive .hud-pet-effort {
+  opacity: 1;
+}
+
+.effort-sweat {
+  position: absolute;
+  font-size: calc(10px * var(--hud-scale));
+  line-height: 1;
+  opacity: 0;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+}
+
+.effort-sweat--1 {
+  top: calc(16px * var(--hud-scale));
+  left: calc(20px * var(--hud-scale));
+}
+
+.effort-sweat--2 {
+  top: calc(12px * var(--hud-scale));
+  right: calc(22px * var(--hud-scale));
+}
+
+.hud-pet-stage.is-overdrive .effort-sweat--1 {
+  animation: pet-sweat-fly-left 0.72s ease-out infinite;
+}
+
+.hud-pet-stage.is-overdrive .effort-sweat--2 {
+  animation: pet-sweat-fly-right 0.78s ease-out 0.36s infinite;
+}
+
+.effort-spark {
+  position: absolute;
+  font-size: calc(9.5px * var(--hud-scale));
+  line-height: 1;
+  opacity: 0;
+  filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.75));
+}
+
+.effort-spark--1 {
+  top: calc(66px * var(--hud-scale));
+  right: calc(36px * var(--hud-scale));
+}
+
+.effort-spark--2 {
+  top: calc(62px * var(--hud-scale));
+  right: calc(50px * var(--hud-scale));
+}
+
+.effort-spark--3 {
+  top: calc(70px * var(--hud-scale));
+  right: calc(24px * var(--hud-scale));
+}
+
+.hud-pet-stage.is-overdrive .effort-spark--1 {
+  animation: pet-spark-pop 0.44s ease-out infinite;
+}
+
+.hud-pet-stage.is-overdrive .effort-spark--2 {
+  animation: pet-spark-pop 0.5s ease-out 0.16s infinite;
+}
+
+.hud-pet-stage.is-overdrive .effort-spark--3 {
+  animation: pet-spark-pop 0.48s ease-out 0.3s infinite;
+}
+
+.effort-line {
+  position: absolute;
+  width: calc(11px * var(--hud-scale));
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.9), rgba(142, 117, 255, 0.25));
+  opacity: 0;
+}
+
+.effort-line--1 {
+  top: calc(36px * var(--hud-scale));
+  left: calc(10px * var(--hud-scale));
+}
+
+.effort-line--2 {
+  top: calc(50px * var(--hud-scale));
+  left: calc(6px * var(--hud-scale));
+  width: calc(14px * var(--hud-scale));
+}
+
+.hud-pet-stage.is-overdrive .effort-line--1 {
+  animation: pet-speed-line 0.38s linear infinite;
+}
+
+.hud-pet-stage.is-overdrive .effort-line--2 {
+  animation: pet-speed-line 0.34s linear 0.19s infinite;
+}
+
+.hud-shell.is-paused .hud-pet-stage.is-overdrive .hud-pet-effort {
+  opacity: 0;
+}
+
+.hud-shell.is-paused .hud-pet-rig.is-overdrive,
+.hud-shell.is-paused .effort-sweat,
+.hud-shell.is-paused .effort-spark,
+.hud-shell.is-paused .effort-line {
+  animation: none !important;
+}
+
+@keyframes pet-sweat-fly-left {
+  0% { opacity: 0; transform: translate(4px, 4px) scale(0.6) rotate(-20deg); }
+  25% { opacity: 1; transform: translate(-2px, -2px) scale(1) rotate(-30deg); }
+  100% { opacity: 0; transform: translate(-11px, 6px) scale(0.75) rotate(-42deg); }
+}
+
+@keyframes pet-sweat-fly-right {
+  0% { opacity: 0; transform: translate(-4px, 4px) scale(0.6) rotate(18deg); }
+  25% { opacity: 1; transform: translate(2px, -3px) scale(0.95) rotate(28deg); }
+  100% { opacity: 0; transform: translate(11px, 5px) scale(0.72) rotate(40deg); }
+}
+
+@keyframes pet-spark-pop {
+  0% { opacity: 0; transform: translateY(3px) scale(0.5); }
+  35% { opacity: 1; transform: translateY(-4px) scale(1.1); }
+  100% { opacity: 0; transform: translateY(-12px) scale(0.7); }
+}
+
+@keyframes pet-speed-line {
+  0% { opacity: 0; transform: translateX(6px); }
+  30% { opacity: 0.9; transform: translateX(0); }
+  100% { opacity: 0; transform: translateX(-8px); }
 }
 
 /* 变身 / 点击互动时的飘浮小特效 */

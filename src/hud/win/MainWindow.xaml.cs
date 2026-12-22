@@ -61,6 +61,7 @@ public partial class MainWindow : Window
     private bool _webViewReady;
     private bool _isPinned;
     private bool _isDemoWorking;
+    private bool _isDemoOverdrive;
     private bool _isDemoWeak;
     private bool _isDemoDead;
     private bool _isPaused;
@@ -69,6 +70,7 @@ public partial class MainWindow : Window
     private int _lowThreshold = 15;
     private string _displayMode = "pet";
     private string _localePref = "auto";
+    private string _petSkin = "yellow";
     private string _gaugeSlotsJson = "null";
     private DateTime? _lastStateFileWriteUtc;
     private string _lastQuotaStatus = "init";
@@ -380,6 +382,7 @@ public partial class MainWindow : Window
             WebView.CoreWebView2.NavigationCompleted += (_, _) =>
             {
                 _webViewReady = true;
+                PushPetSkin();
                 PushLocale();
                 PushCustomSlots();
                 PushHudScale();
@@ -387,6 +390,7 @@ public partial class MainWindow : Window
                 PushLowThreshold();
                 PushHudState(loading: _isFetching, cooldownSec: 0);
                 PushDemoWorkingState();
+                PushDemoOverdriveState();
                 PushDemoWeakState();
                 PushDemoDeadState();
                 PushPetState();
@@ -560,6 +564,28 @@ public partial class MainWindow : Window
         refreshItem.Click += (_, _) => _ = TriggerFetchAsync(force: true);
         menu.Items.Add(refreshItem);
 
+        // Consolidated Settings submenu
+        var settingsParent = new System.Windows.Controls.MenuItem { Header = L("设置", "Settings") };
+
+        var skinParent = new System.Windows.Controls.MenuItem { Header = L("形象", "Appearance") };
+        foreach (var (label, skin) in new[]
+        {
+            (L("黄色奶龙（默认）", "Yellow Nailong (Default)"), "yellow"),
+            (L("Gemini 彩色奶龙", "Gemini Rainbow Nailong"), "gemini")
+        })
+        {
+            string targetSkin = skin;
+            var sItem = new System.Windows.Controls.MenuItem
+            {
+                Header = label,
+                IsCheckable = true,
+                IsChecked = _petSkin == skin
+            };
+            sItem.Click += (_, _) => SetPetSkin(targetSkin);
+            skinParent.Items.Add(sItem);
+        }
+        settingsParent.Items.Add(skinParent);
+
         var modeParent = new System.Windows.Controls.MenuItem { Header = L("显示模式", "Display Mode") };
         foreach (var (label, mode) in new[]
         {
@@ -578,7 +604,7 @@ public partial class MainWindow : Window
             mItem.Click += (_, _) => SetDisplayMode(targetMode);
             modeParent.Items.Add(mItem);
         }
-        menu.Items.Add(modeParent);
+        settingsParent.Items.Add(modeParent);
 
         var sizeParent = new System.Windows.Controls.MenuItem { Header = L("悬浮窗大小", "HUD Size") };
         foreach (var (label, val) in new[]
@@ -604,7 +630,7 @@ public partial class MainWindow : Window
             };
             sizeParent.Items.Add(sizeItem);
         }
-        menu.Items.Add(sizeParent);
+        settingsParent.Items.Add(sizeParent);
 
         var pinItem = new System.Windows.Controls.MenuItem
         {
@@ -613,7 +639,7 @@ public partial class MainWindow : Window
             IsChecked = _isPinned
         };
         pinItem.Click += (_, _) => TogglePin();
-        menu.Items.Add(pinItem);
+        settingsParent.Items.Add(pinItem);
 
         var pauseItem = new System.Windows.Controls.MenuItem
         {
@@ -628,7 +654,9 @@ public partial class MainWindow : Window
             SavePrefs();
             PushHudPaused();
         };
-        menu.Items.Add(pauseItem);
+        settingsParent.Items.Add(pauseItem);
+
+        settingsParent.Items.Add(new Separator());
 
         var alertItem = new System.Windows.Controls.MenuItem
         {
@@ -642,7 +670,7 @@ public partial class MainWindow : Window
             _prefs.Alerts = _notificationsEnabled;
             SavePrefs();
         };
-        menu.Items.Add(alertItem);
+        settingsParent.Items.Add(alertItem);
 
         var thresholdParent = new System.Windows.Controls.MenuItem
         {
@@ -660,7 +688,7 @@ public partial class MainWindow : Window
             tItem.Click += (_, _) => SetLowThreshold(targetVal);
             thresholdParent.Items.Add(tItem);
         }
-        menu.Items.Add(thresholdParent);
+        settingsParent.Items.Add(thresholdParent);
 
         var langParent = new System.Windows.Controls.MenuItem { Header = L("语言 / Language", "Language") };
         foreach (var (label, code) in new[] { (L("跟随系统 (Auto)", "Auto"), "auto"), ("中文", "zh"), ("English", "en") })
@@ -675,7 +703,11 @@ public partial class MainWindow : Window
             lItem.Click += (_, _) => SetLocalePref(targetCode);
             langParent.Items.Add(lItem);
         }
-        menu.Items.Add(langParent);
+        settingsParent.Items.Add(langParent);
+
+        settingsParent.Items.Add(new Separator());
+
+        var previewParent = new System.Windows.Controls.MenuItem { Header = L("试看动画", "Preview Animations") };
 
         var demoItem = new System.Windows.Controls.MenuItem
         {
@@ -688,7 +720,20 @@ public partial class MainWindow : Window
             _isDemoWorking = !_isDemoWorking;
             PushDemoWorkingState();
         };
-        menu.Items.Add(demoItem);
+        previewParent.Items.Add(demoItem);
+
+        var demoOverdriveItem = new System.Windows.Controls.MenuItem
+        {
+            Header = L("试看努力打工 (≥2任务)", "Preview Overdrive (≥2 Tasks)"),
+            IsCheckable = true,
+            IsChecked = _isDemoOverdrive
+        };
+        demoOverdriveItem.Click += (_, _) =>
+        {
+            _isDemoOverdrive = !_isDemoOverdrive;
+            PushDemoOverdriveState();
+        };
+        previewParent.Items.Add(demoOverdriveItem);
 
         var demoWeakItem = new System.Windows.Controls.MenuItem
         {
@@ -701,7 +746,7 @@ public partial class MainWindow : Window
             _isDemoWeak = !_isDemoWeak;
             PushDemoWeakState();
         };
-        menu.Items.Add(demoWeakItem);
+        previewParent.Items.Add(demoWeakItem);
 
         var demoDeadItem = new System.Windows.Controls.MenuItem
         {
@@ -714,7 +759,10 @@ public partial class MainWindow : Window
             _isDemoDead = !_isDemoDead;
             PushDemoDeadState();
         };
-        menu.Items.Add(demoDeadItem);
+        previewParent.Items.Add(demoDeadItem);
+
+        settingsParent.Items.Add(previewParent);
+        menu.Items.Add(settingsParent);
 
         menu.Items.Add(new Separator());
 
@@ -742,6 +790,22 @@ public partial class MainWindow : Window
         refreshItem.Click += (_, _) => Dispatcher.BeginInvoke(() => _ = TriggerFetchAsync(force: true));
         menu.Items.Add(refreshItem);
 
+        var settingsItem = new Forms.ToolStripMenuItem(L("设置", "Settings"));
+
+        var skinItem = new Forms.ToolStripMenuItem(L("形象", "Appearance"));
+        foreach (var (label, skin) in new[]
+        {
+            (L("黄色奶龙（默认）", "Yellow Nailong (Default)"), "yellow"),
+            (L("Gemini 彩色奶龙", "Gemini Rainbow Nailong"), "gemini")
+        })
+        {
+            string targetSkin = skin;
+            var sub = new Forms.ToolStripMenuItem(label) { Checked = _petSkin == skin };
+            sub.Click += (_, _) => Dispatcher.BeginInvoke(() => SetPetSkin(targetSkin));
+            skinItem.DropDownItems.Add(sub);
+        }
+        settingsItem.DropDownItems.Add(skinItem);
+
         var modeItem = new Forms.ToolStripMenuItem(L("显示模式", "Display Mode"));
         foreach (var (label, mode) in new[]
         {
@@ -755,7 +819,7 @@ public partial class MainWindow : Window
             sub.Click += (_, _) => Dispatcher.BeginInvoke(() => SetDisplayMode(targetMode));
             modeItem.DropDownItems.Add(sub);
         }
-        menu.Items.Add(modeItem);
+        settingsItem.DropDownItems.Add(modeItem);
 
         var thresholdItem = new Forms.ToolStripMenuItem(L($"预警阈值 (≤{_lowThreshold}%)", $"Alert Threshold (≤{_lowThreshold}%)"));
         foreach (int val in new[] { 10, 15, 20 })
@@ -765,7 +829,7 @@ public partial class MainWindow : Window
             sub.Click += (_, _) => Dispatcher.BeginInvoke(() => SetLowThreshold(targetVal));
             thresholdItem.DropDownItems.Add(sub);
         }
-        menu.Items.Add(thresholdItem);
+        settingsItem.DropDownItems.Add(thresholdItem);
 
         var langItem = new Forms.ToolStripMenuItem(L("语言 / Language", "Language"));
         foreach (var (label, code) in new[] { (L("跟随系统 (Auto)", "Auto"), "auto"), ("中文", "zh"), ("English", "en") })
@@ -775,7 +839,7 @@ public partial class MainWindow : Window
             sub.Click += (_, _) => Dispatcher.BeginInvoke(() => SetLocalePref(targetCode));
             langItem.DropDownItems.Add(sub);
         }
-        menu.Items.Add(langItem);
+        settingsItem.DropDownItems.Add(langItem);
 
         var pauseItem = new Forms.ToolStripMenuItem(L("暂停动画（省电）", "Pause Animations (Low Power)")) { Checked = _isPaused };
         pauseItem.Click += (_, _) => Dispatcher.BeginInvoke(() =>
@@ -785,7 +849,7 @@ public partial class MainWindow : Window
             SavePrefs();
             PushHudPaused();
         });
-        menu.Items.Add(pauseItem);
+        settingsItem.DropDownItems.Add(pauseItem);
 
         var alertItem = new Forms.ToolStripMenuItem(L($"低额度与消耗预警 (≤{_lowThreshold}%)", $"Low & Burn-Rate Alerts (≤{_lowThreshold}%)"))
         {
@@ -797,13 +861,26 @@ public partial class MainWindow : Window
             _prefs.Alerts = _notificationsEnabled;
             SavePrefs();
         });
-        menu.Items.Add(alertItem);
+        settingsItem.DropDownItems.Add(alertItem);
 
+        menu.Items.Add(settingsItem);
         menu.Items.Add(new Forms.ToolStripSeparator());
+
+        var diagItem = new Forms.ToolStripMenuItem(L("复制诊断信息", "Copy Diagnostics"));
+        diagItem.Click += (_, _) => Dispatcher.BeginInvoke(CopyDiagnostics);
+        menu.Items.Add(diagItem);
 
         var closeItem = new Forms.ToolStripMenuItem(L("关闭悬浮窗", "Quit HUD"));
         closeItem.Click += (_, _) => Dispatcher.BeginInvoke(CloseFromMenu);
         menu.Items.Add(closeItem);
+    }
+
+    private void SetPetSkin(string skin)
+    {
+        if (skin != "yellow" && skin != "gemini") return;
+        _petSkin = skin;
+        MergeSharedState(new Dictionary<string, object?> { ["petSkin"] = skin });
+        PushPetSkin();
     }
 
     private void SetDisplayMode(string mode)
@@ -1148,6 +1225,9 @@ public partial class MainWindow : Window
         }
     }
 
+    private void PushPetSkin() =>
+        EvalJs($"window.__setPetSkin && window.__setPetSkin('{_petSkin}');");
+
     private void PushLocale() =>
         EvalJs($"window.__setLocale && window.__setLocale('{EffectiveLocale}');");
 
@@ -1171,6 +1251,9 @@ public partial class MainWindow : Window
 
     private void PushDemoWorkingState() =>
         EvalJs($"window.__setDemoWorking && window.__setDemoWorking({(_isDemoWorking ? "true" : "false")});");
+
+    private void PushDemoOverdriveState() =>
+        EvalJs($"window.__setDemoOverdrive && window.__setDemoOverdrive({(_isDemoOverdrive ? "true" : "false")});");
 
     private void PushDemoWeakState() =>
         EvalJs($"window.__setDemoWeak && window.__setDemoWeak({(_isDemoWeak ? "true" : "false")});");
@@ -1213,7 +1296,7 @@ public partial class MainWindow : Window
             {
                 "Long-tigravity Diagnostics (Windows)",
                 $"PID: {Environment.ProcessId}",
-                $"DisplayMode: {_displayMode}, Locale: {_localePref} (effective={EffectiveLocale})",
+                $"DisplayMode: {_displayMode}, PetSkin: {_petSkin}, Locale: {_localePref} (effective={EffectiveLocale})",
                 $"Scale: {_hudScale:0.00}",
                 $"LowThreshold: {_lowThreshold}%",
                 $"Notifications: {_notificationsEnabled}",
@@ -1511,6 +1594,16 @@ public partial class MainWindow : Window
             migrationPatch["locale"] = _localePref;
         }
 
+        if (dict.TryGetValue("petSkin", out var skinEl) && skinEl.ValueKind == JsonValueKind.String)
+        {
+            string skin = skinEl.GetString() ?? "yellow";
+            if (skin == "yellow" || skin == "gemini") _petSkin = skin;
+        }
+        else if (initialMigration)
+        {
+            migrationPatch["petSkin"] = _petSkin;
+        }
+
         if (dict.TryGetValue("gaugeSlots", out var gsEl) && gsEl.ValueKind == JsonValueKind.Array && gsEl.GetArrayLength() == 4)
         {
             _gaugeSlotsJson = gsEl.GetRawText();
@@ -1542,6 +1635,7 @@ public partial class MainWindow : Window
         int prevThreshold = _lowThreshold;
         string prevMode = _displayMode;
         string prevLocale = EffectiveLocale;
+        string prevSkin = _petSkin;
         string prevSlots = _gaugeSlotsJson;
 
         LoadSharedState(initialMigration: false);
@@ -1553,6 +1647,7 @@ public partial class MainWindow : Window
             PushLowThreshold();
         }
         if (prevLocale != EffectiveLocale) PushLocale();
+        if (prevSkin != _petSkin) PushPetSkin();
         if (prevSlots != _gaugeSlotsJson) PushCustomSlots();
         if (prevMode != _displayMode)
         {

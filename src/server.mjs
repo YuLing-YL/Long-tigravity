@@ -26,7 +26,7 @@ import {
 } from "./quota-provider.mjs";
 
 export const APP_URI = "ui://long-tigravity/app.html";
-const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.2.0";
+const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.3.0";
 
 const execFileAsync = promisify(execFile);
 
@@ -633,6 +633,7 @@ export function createQuotaServer(options = {}) {
         displayMode: hudState.displayMode,
         locale: hudState.locale,
         effectiveLocale: locale,
+        petSkin: hudState.petSkin,
         gaugeSlots: hudState.gaugeSlots,
       },
     };
@@ -798,6 +799,7 @@ export function createQuotaServer(options = {}) {
         locale: z.enum(["auto", "zh", "en"]).optional(),
         lowThreshold: z.union([z.literal(10), z.literal(15), z.literal(20)]).optional(),
         displayMode: z.enum(["pet", "both", "tray"]).optional(),
+        petSkin: z.enum(["yellow", "gemini"]).optional(),
         gaugeSlots: z
           .array(
             z.object({
@@ -823,6 +825,7 @@ export function createQuotaServer(options = {}) {
       if (args.locale !== undefined) patch.locale = args.locale;
       if (args.lowThreshold !== undefined) patch.lowThreshold = args.lowThreshold;
       if (args.displayMode !== undefined) patch.displayMode = args.displayMode;
+      if (args.petSkin !== undefined) patch.petSkin = args.petSkin;
       if (args.gaugeSlots !== undefined) {
         patch.gaugeSlots =
           args.gaugeSlots === null
@@ -839,6 +842,7 @@ export function createQuotaServer(options = {}) {
         displayMode: next.displayMode,
         locale: next.locale,
         effectiveLocale,
+        petSkin: next.petSkin,
         gaugeSlots: next.gaugeSlots,
       };
       return {

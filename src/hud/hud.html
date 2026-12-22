@@ -22,6 +22,15 @@
         <span class="mist-puff mist-puff--1"></span>
         <span class="mist-puff mist-puff--2"></span>
       </div>
+      <div id="hud-pet-effort" class="hud-pet-effort" aria-hidden="true">
+        <span class="effort-sweat effort-sweat--1">💦</span>
+        <span class="effort-sweat effort-sweat--2">💦</span>
+        <span class="effort-spark effort-spark--1">⚡</span>
+        <span class="effort-spark effort-spark--2">✨</span>
+        <span class="effort-spark effort-spark--3">⚡</span>
+        <span class="effort-line effort-line--1"></span>
+        <span class="effort-line effort-line--2"></span>
+      </div>
       <div id="hud-pet-fx" class="hud-pet-fx" aria-hidden="true"></div>
       <div id="hud-pet-rig" class="hud-pet-rig is-idle">
         <img id="hud-pet-a" class="hud-pet-layer is-active" alt="Desktop Pet" draggable="false" />
@@ -60,7 +69,8 @@
   </div>
 
   <script>
-    window.__PET_SPRITES = /*__INLINE_PET_SPRITES__*/;
+    window.__PET_SKINS = /*__INLINE_PET_SKINS__*/;
+    window.__PET_SPRITES = window.__PET_SKINS.yellow || {};
   </script>
   <script>
 /*__INLINE_HUD_CORE__*/
@@ -71,11 +81,24 @@
       const CIRCUMFERENCE = 2 * Math.PI * 9.5;
       const SLOT_DEFAULTS = CORE.SLOT_DEFAULTS;
 
-      const sprites = window.__PET_SPRITES || {};
-      Object.values(sprites).forEach((src) => {
-        const img = new Image();
-        img.src = src;
-      });
+      const skins = window.__PET_SKINS || { yellow: window.__PET_SPRITES || {} };
+      const preloadedSkins = new Set();
+      function preloadSkin(skinName) {
+        const key = skinName === "gemini" && skins.gemini ? "gemini" : "yellow";
+        if (preloadedSkins.has(key)) return;
+        preloadedSkins.add(key);
+        const dict = skins[key] || {};
+        Object.values(dict).forEach((src) => {
+          const img = new Image();
+          img.src = src;
+        });
+      }
+      function getActiveSprites() {
+        return uiState.petSkin === "gemini" && skins.gemini
+          ? skins.gemini
+          : skins.yellow || window.__PET_SPRITES || {};
+      }
+      preloadSkin("yellow");
 
       const shell = document.getElementById("hud-shell");
       const petStage = document.getElementById("hud-pet-stage");
@@ -97,9 +120,11 @@
         hostPetState: "idle",
         activeRunCount: 0,
         demoWorking: false,
+        demoOverdrive: false,
         demoWeak: false,
         demoDead: false,
         demoDeadResetAt: null,
+        petSkin: "yellow",
         locale: "zh",
         customSlots: null,
         lowThreshold: CORE.DEFAULT_LOW_THRESHOLD,
@@ -341,7 +366,8 @@
         },
 
         showSprite(key, crossfade = false) {
-          const src = sprites[key];
+          const activeSprites = getActiveSprites();
+          const src = activeSprites[key];
           if (!src || this.currentKey === key) return;
           this.currentKey = key;
 
@@ -385,6 +411,8 @@
             "is-landing",
           );
           petStage.classList.remove("is-steaming");
+          petStage.classList.remove("is-overdrive");
+          petRig.classList.remove("is-overdrive");
         },
 
         setRigClass(cls) {
@@ -651,6 +679,7 @@
           this.workMood = mood;
           petStage.classList.toggle("is-steaming", mood === "redhead");
           if (mood === "redhead") petStage.classList.remove("is-weak-mist");
+          syncOverdriveVisuals();
           triggerImpatientJerk();
           if (mood === "redhead") {
             triggerFx("🔥");
@@ -679,6 +708,7 @@
               this.showSprite(this.typingStep === 0 ? "work_type_1" : "work_type_2", true);
             }
             clearTimeout(this.typingTimer);
+            syncOverdriveVisuals();
             this.scheduleTypingTick();
           }, holdMs);
         },
@@ -763,23 +793,30 @@
           if (this.mode !== "working" || uiState.paused) return;
           let fast;
           let pad;
+          const isOverdriveCount = uiState.demoOverdrive || uiState.activeRunCount >= 2;
           const weakNormal = isEffectiveWeak() && this.workMood === "normal";
           if (this.workMood === "redhead") {
-            fast = 95;
-            pad = 10;
+            fast = 75;
+            pad = 8;
           } else if (this.workMood === "annoyed") {
-            fast = 105;
+            fast = 90;
             pad = 10;
           } else if (weakNormal) {
-            // Exhausted slow typing (~520-720ms) with occasional tired pauses
-            const base = 520 + Math.floor(Math.random() * 200);
-            const extraPause = Math.random() < 0.22 ? 550 : 0;
+            // Exhausted slow typing (~520-720ms), slightly faster when ≥2 tasks pile up
+            const base = isOverdriveCount
+              ? 360 + Math.floor(Math.random() * 100)
+              : 520 + Math.floor(Math.random() * 200);
+            const extraPause = Math.random() < (isOverdriveCount ? 0.14 : 0.22) ? 450 : 0;
             fast = base + extraPause;
             pad = 0;
-          } else if (uiState.activeRunCount >= 2) {
-            // Concurrent tasks accelerate typing cadence cleanly
-            fast = 120;
-            pad = 15;
+          } else if (uiState.activeRunCount >= 3) {
+            // 3+ concurrent tasks: turbo grinding cadence
+            fast = 58;
+            pad = 6;
+          } else if (uiState.demoOverdrive || uiState.activeRunCount >= 2) {
+            // 2 concurrent tasks: super-focused rapid typing
+            fast = 78;
+            pad = 8;
           } else {
             fast = 190;
             pad = 40;
@@ -821,6 +858,7 @@
             this.setRigClass("is-working");
           }
           this.scheduleTypingTick();
+          syncOverdriveVisuals();
           syncDeadChrome();
         },
 
@@ -1059,14 +1097,41 @@
         },
       };
 
-      layerA.src = sprites.idle_stand || "";
+      layerA.src = getActiveSprites().idle_stand || "";
       PetAnimator.currentKey = "idle_stand";
       PetAnimator.scheduleBlink();
       PetAnimator.schedulePassivePose();
 
+      function isOverdriveWorking() {
+        return (
+          PetAnimator.mode === "working" &&
+          !uiState.paused &&
+          !isEffectiveWeak() &&
+          PetAnimator.workMood === "normal" &&
+          Boolean(uiState.demoOverdrive || uiState.activeRunCount >= 2)
+        );
+      }
+
+      function syncOverdriveVisuals() {
+        const active = isOverdriveWorking();
+        petStage.classList.toggle("is-overdrive", active);
+        petRig.classList.toggle("is-overdrive", active);
+      }
+
       function syncEffectivePetState() {
-        const wantWorking = uiState.demoWorking || uiState.hostPetState === "working";
+        const wantWorking = uiState.demoWorking || uiState.demoOverdrive || uiState.hostPetState === "working";
+        const wasOverdrive = petStage.classList.contains("is-overdrive");
         PetAnimator.setWantWorking(wantWorking);
+        if (wantWorking && PetAnimator.mode === "working") {
+          syncOverdriveVisuals();
+          const nowOverdrive = petStage.classList.contains("is-overdrive");
+          if (wasOverdrive !== nowOverdrive) {
+            clearTimeout(PetAnimator.typingTimer);
+            PetAnimator.scheduleTypingTick();
+          }
+        } else {
+          syncOverdriveVisuals();
+        }
       }
 
       function renderGauges() {
@@ -1256,9 +1321,41 @@
       };
 
       window.__setPetState = function (state, runCount) {
+        const prevCount = uiState.activeRunCount;
         uiState.hostPetState = state === "working" ? "working" : "idle";
         uiState.activeRunCount = Number.isFinite(Number(runCount)) ? Math.max(0, Number(runCount)) : 0;
         syncEffectivePetState();
+        if (PetAnimator.mode === "working" && prevCount !== uiState.activeRunCount) {
+          syncOverdriveVisuals();
+          clearTimeout(PetAnimator.typingTimer);
+          PetAnimator.scheduleTypingTick();
+        }
+      };
+
+      window.__setPetSkin = function (skin) {
+        const nextSkin = skin === "gemini" && skins.gemini ? "gemini" : "yellow";
+        if (uiState.petSkin === nextSkin) return;
+        uiState.petSkin = nextSkin;
+        preloadSkin(nextSkin);
+        const key = PetAnimator.currentKey || "idle_stand";
+        const src = getActiveSprites()[key];
+        if (src) {
+          const front = PetAnimator.activeLayer === 0 ? layerA : layerB;
+          front.classList.add("no-fade");
+          front.src = src;
+          void front.offsetWidth;
+          front.classList.remove("no-fade");
+        }
+      };
+
+      window.__setDemoOverdrive = function (flag) {
+        uiState.demoOverdrive = Boolean(flag);
+        syncEffectivePetState();
+        if (PetAnimator.mode === "working") {
+          syncOverdriveVisuals();
+          clearTimeout(PetAnimator.typingTimer);
+          PetAnimator.scheduleTypingTick();
+        }
       };
 
       window.__setHudScale = function (scale) {
@@ -1278,10 +1375,10 @@
           if (PetAnimator.mode === "dying") {
             PetAnimator.mode = "idle";
           } else if (PetAnimator.mode === "reviving") {
-            PetAnimator.mode = (uiState.demoWorking || uiState.hostPetState === "working") ? "working" : "idle";
+            PetAnimator.mode = (uiState.demoWorking || uiState.demoOverdrive || uiState.hostPetState === "working") ? "working" : "idle";
             PetAnimator.reviveStoodUp = true;
           }
-          if (PetAnimator.mode === "working" || uiState.demoWorking || uiState.hostPetState === "working") {
+          if (PetAnimator.mode === "working" || uiState.demoWorking || uiState.demoOverdrive || uiState.hostPetState === "working") {
             PetAnimator.showSprite(isEffectiveWeak() ? "work_weak_1" : "work_type_1", false);
           } else if (isEffectiveDead()) {
             PetAnimator.idleAction = "none";
@@ -1292,6 +1389,7 @@
           }
           syncDeadChrome();
         } else if (PetAnimator.mode === "working") {
+          syncOverdriveVisuals();
           PetAnimator.scheduleTypingTick();
         } else if (PetAnimator.mode === "idle") {
           if (isEffectiveDead()) {

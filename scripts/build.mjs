@@ -13,6 +13,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 const distDir = path.join(rootDir, "long-tigravity", "dist");
 const petDir = path.join(rootDir, "src", "hud", "pet");
+const petGeminiDir = path.join(rootDir, "src", "hud", "pet-gemini");
 
 const PET_SPRITE_KEYS = [
   "idle_stand",
@@ -113,7 +114,7 @@ async function encodeWebpBuffer(ffmpegBin, pngPath) {
   return stdout;
 }
 
-async function loadPetSpritesDataUris() {
+async function loadPetSpritesDataUris(targetDir = petDir) {
   const ffmpegBin = findFfmpeg();
   let useWebp = true;
   try {
@@ -131,7 +132,7 @@ async function loadPetSpritesDataUris() {
     while (cursor < PET_SPRITE_KEYS.length) {
       const idx = cursor++;
       const key = PET_SPRITE_KEYS[idx];
-      const filePath = path.join(petDir, `${key}.png`);
+      const filePath = path.join(targetDir, `${key}.png`);
       if (useWebp) {
         try {
           const webpBuf = await encodeWebpBuffer(ffmpegBin, filePath);
@@ -212,11 +213,14 @@ async function main() {
     }),
   ]);
 
-  // 1.5 Load pet sprites & sync working Nailong logo into plugin assets
+  // 1.5 Load pet skins (yellow + Gemini aurora) & sync working Nailong logo into plugin assets
   const assetsDir = path.join(rootDir, "long-tigravity", "assets");
   await fs.mkdir(assetsDir, { recursive: true });
   await fs.copyFile(path.join(petDir, "work_type_1.png"), path.join(assetsDir, "logo.png"));
-  const spritePayload = await loadPetSpritesDataUris();
+  const [spritePayload, geminiPayload] = await Promise.all([
+    loadPetSpritesDataUris(petDir),
+    loadPetSpritesDataUris(petGeminiDir),
+  ]);
 
   // 2. Bundle the MCP App browser UI into a single CSP-safe HTML file
   const uiBuild = await build({
@@ -239,9 +243,13 @@ async function main() {
 
   const safeCss = stylesCss.replace(/<\/style/gi, "<\\/style");
   const logoDataUri = spritePayload.sprites.work_type_1 || "";
+  const skinYellowThumb = spritePayload.sprites.idle_stand || "";
+  const skinGeminiThumb = geminiPayload.sprites.idle_stand || "";
   const finalHtml = templateHtml
     .replace("/*__INLINE_CSS__*/", () => safeCss)
     .replace("__INLINE_LOGO_DATA_URI__", () => logoDataUri)
+    .replace("__INLINE_SKIN_YELLOW_URI__", () => skinYellowThumb)
+    .replace("__INLINE_SKIN_GEMINI_URI__", () => skinGeminiThumb)
     .replace("/*__INLINE_JS__*/", () => bundledJs);
 
   const htmlOut = path.join(distDir, "app.html");
@@ -265,10 +273,13 @@ async function main() {
   ]);
   const safeHudCss = hudCss.replace(/<\/style/gi, "<\\/style");
   const safeHudCoreJs = hudCoreBuild.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
-  const safeSpritesJson = JSON.stringify(spritePayload.sprites).replace(/<\/script/gi, "<\\/script");
+  const safeSkinsJson = JSON.stringify({
+    yellow: spritePayload.sprites,
+    gemini: geminiPayload.sprites,
+  }).replace(/<\/script/gi, "<\\/script");
   const finalHudHtml = hudTemplate
     .replace("/*__INLINE_HUD_CSS__*/", () => safeHudCss)
-    .replace("/*__INLINE_PET_SPRITES__*/", () => safeSpritesJson)
+    .replace("/*__INLINE_PET_SKINS__*/", () => safeSkinsJson)
     .replace("/*__INLINE_HUD_CORE__*/", () => safeHudCoreJs);
   const hudHtmlOut = path.join(distDir, "hud.html");
   await fs.writeFile(hudHtmlOut, finalHudHtml, "utf8");
@@ -370,7 +381,7 @@ async function main() {
   console.log(`Built ${path.relative(rootDir, hookOut)} (${(hookStat.size / 1024).toFixed(1)} KiB)`);
   console.log(`Built ${path.relative(rootDir, htmlOut)} (${(htmlStat.size / 1024).toFixed(1)} KiB)`);
   console.log(
-    `Built ${path.relative(rootDir, hudHtmlOut)} (${(hudHtmlStat.size / 1024).toFixed(1)} KiB, sprites=${spritePayload.format})`,
+    `Built ${path.relative(rootDir, hudHtmlOut)} (${(hudHtmlStat.size / 1024).toFixed(1)} KiB, sprites=${spritePayload.format}/${geminiPayload.format})`,
   );
   if (builtHudPath) {
     const hudBinStat = await fs.stat(builtHudPath);
