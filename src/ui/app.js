@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 
-const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.3.1";
+const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.3.2";
 const app = new App({ name: "Long-tigravity", version: APP_VERSION }, {});
 
 function detectInitialLocale() {
@@ -23,6 +23,10 @@ const I18N = {
     waiting: "等待数据",
     demo: "示例预览",
     backLive: "返回实时",
+    restartHud: "重启悬浮窗",
+    restartingHud: "重启中...",
+    restartedHud: "已重启",
+    restartHudFail: "重启失败",
     refresh: "刷新",
     refreshing: "查询中...",
     planLabel: "订阅方案 / Plan",
@@ -97,6 +101,10 @@ const I18N = {
     waiting: "Waiting",
     demo: "Demo Preview",
     backLive: "Live Data",
+    restartHud: "Restart HUD",
+    restartingHud: "Restarting...",
+    restartedHud: "Restarted",
+    restartHudFail: "Restart failed",
     refresh: "Refresh",
     refreshing: "Loading...",
     planLabel: "Plan",
@@ -190,6 +198,7 @@ const el = {
   subtitle: document.getElementById("qm-subtitle"),
   statusBadge: document.getElementById("qm-status-badge"),
   langBtn: document.getElementById("qm-lang-btn"),
+  restartHudBtn: document.getElementById("qm-restart-hud-btn"),
   demoBtn: document.getElementById("qm-demo-btn"),
   refreshBtn: document.getElementById("qm-refresh-btn"),
   summary: document.getElementById("qm-summary"),
@@ -236,6 +245,9 @@ function applyStaticLocale() {
   document.documentElement.lang = state.locale === "en" ? "en" : "zh-CN";
   el.subtitle.textContent = s.subtitle;
   el.langBtn.textContent = s.langToggle;
+  if (!el.restartHudBtn.disabled) {
+    el.restartHudBtn.textContent = s.restartHud;
+  }
   el.demoBtn.textContent = state.isDemoMode ? s.backLive : s.demo;
   el.refreshBtn.textContent = state.loading ? s.refreshing : s.refresh;
   el.planLabel.textContent = s.planLabel;
@@ -952,6 +964,27 @@ el.settingsResetBtn.addEventListener("click", () => {
     { petSkin: "yellow", lowThreshold: 15, displayMode: "pet", gaugeSlots: null },
     { refreshAfter: true },
   );
+});
+
+el.restartHudBtn.addEventListener("click", async () => {
+  if (el.restartHudBtn.disabled) return;
+  el.restartHudBtn.disabled = true;
+  el.restartHudBtn.textContent = t().restartingHud;
+  try {
+    const res = await app.callServerTool({
+      name: "toggle_floating_hud",
+      arguments: { action: "restart" },
+    });
+    const ok = !res?.structuredContent?.error && res?.structuredContent?.running !== false;
+    el.restartHudBtn.textContent = ok ? t().restartedHud : t().restartHudFail;
+  } catch {
+    el.restartHudBtn.textContent = t().restartHudFail;
+  } finally {
+    setTimeout(() => {
+      el.restartHudBtn.disabled = false;
+      el.restartHudBtn.textContent = t().restartHud;
+    }, 1800);
+  }
 });
 
 el.refreshBtn.addEventListener("click", () => {

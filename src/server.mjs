@@ -26,7 +26,7 @@ import {
 } from "./quota-provider.mjs";
 
 export const APP_URI = "ui://long-tigravity/app.html";
-const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.3.1";
+const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.3.2";
 
 const execFileAsync = promisify(execFile);
 
@@ -543,6 +543,18 @@ export async function stopFloatingHud({ env = process.env, platform = process.pl
   };
 }
 
+export async function restartFloatingHud({ env = process.env, platform = process.platform } = {}) {
+  const stopResult = await stopFloatingHud({ env, platform });
+  if (stopResult.error) {
+    return { ...stopResult, restarted: false };
+  }
+  const startResult = await startFloatingHud({ persistDesired: true, env, platform });
+  return {
+    ...startResult,
+    restarted: Boolean(startResult.running && !startResult.error),
+  };
+}
+
 function resolveHtmlPath() {
   if (process.env.QUOTA_APP_HTML) {
     return path.resolve(process.env.QUOTA_APP_HTML);
@@ -865,9 +877,9 @@ export function createQuotaServer(options = {}) {
         "开启、关闭或查询 Long-tigravity 桌面悬浮小宠（仅在 Antigravity 活跃时自动悬浮，支持拖拽拎起、点击大笑/奶蛙摇与右键设置菜单；任务中每 30 秒自动刷新，任务结束立即刷新，空闲每 5 分钟刷新）。",
       inputSchema: {
         action: z
-          .enum(["show", "hide", "status"])
+          .enum(["show", "hide", "restart", "status"])
           .optional()
-          .describe("操作类型：show（启动/显示悬浮窗，默认）、hide（关闭悬浮窗）、status（查询运行状态）"),
+          .describe("操作类型：show（启动/显示悬浮窗，默认）、hide（关闭悬浮窗）、restart（一键重启悬浮窗）、status（查询运行状态）"),
       },
       annotations: {
         readOnlyHint: false,
@@ -880,6 +892,8 @@ export function createQuotaServer(options = {}) {
       let result;
       if (action === "hide") {
         result = await stopFloatingHud();
+      } else if (action === "restart") {
+        result = await restartFloatingHud();
       } else if (action === "status") {
         const curPaths = resolveHudPaths();
         const st = await isHudRunning(curPaths.pidFile);
@@ -899,9 +913,11 @@ export function createQuotaServer(options = {}) {
 
       const summary = result.error
         ? `悬浮窗操作失败: ${result.error}`
-        : result.running
-          ? `Long-tigravity 悬浮窗已运行（PID: ${result.pid}，右键小宠可打开设置菜单；任务中每 ${result.workingRefreshSec} 秒刷新，结束立即刷新，空闲每 ${Math.round(result.refreshSec / 60)} 分钟刷新）。`
-          : "Long-tigravity 悬浮窗已关闭。";
+        : action === "restart" && result.running
+          ? `Long-tigravity 悬浮窗已重启（PID: ${result.pid}，右键小宠可打开设置菜单）。`
+          : result.running
+            ? `Long-tigravity 悬浮窗已运行（PID: ${result.pid}，右键小宠可打开设置菜单；任务中每 ${result.workingRefreshSec} 秒刷新，结束立即刷新，空闲每 ${Math.round(result.refreshSec / 60)} 分钟刷新）。`
+            : "Long-tigravity 悬浮窗已关闭。";
 
       return {
         content: [{ type: "text", text: summary }],

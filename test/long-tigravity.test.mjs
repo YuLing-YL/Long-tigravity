@@ -98,7 +98,7 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.equal(mcpConfig.mcpServers.quota.env?.QUOTA_SNAPSHOT_CACHE_FILE, "${PLUGIN_DATA}/last-snapshot.json");
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
   assert.equal(manifest.version, pkg.version);
-  assert.equal(manifest.version, "1.3.1");
+  assert.equal(manifest.version, "1.3.2");
 
   const hooksPath = path.join(pluginDir, "hooks.json");
   assert.ok(fs.existsSync(hooksPath), "Safe PreInvocation/Stop hooks.json must exist");
@@ -241,6 +241,8 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.match(appHtml, /qm-skin-card/);
   assert.match(appHtml, /data-skin="yellow"/);
   assert.match(appHtml, /data-skin="gemini"/);
+  assert.match(appHtml, /qm-restart-hud-btn/);
+  assert.match(appHtml, /toggle_floating_hud/);
   assert.doesNotMatch(appHtml, /__INLINE_SKIN_YELLOW_URI__/);
   assert.doesNotMatch(appHtml, /__INLINE_SKIN_GEMINI_URI__/);
 });
@@ -1051,13 +1053,15 @@ test("activity-hook records sessions metadata and MCP server exposes get_quota_s
       capabilities: {},
       clientInfo: { name: "test", version: "1.0.0" },
     });
-    assert.equal(init.serverInfo.version, "1.3.1");
+    assert.equal(init.serverInfo.version, "1.3.2");
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} })}\n`);
 
     const list = await rpc("tools/list");
     const names = new Set(list.tools.map((t) => t.name));
     assert.ok(names.has("get_quota_status"));
     assert.ok(names.has("update_hud_preferences"));
+    const toggleTool = list.tools.find((t) => t.name === "toggle_floating_hud");
+    assert.ok(toggleTool?.inputSchema?.properties?.action?.enum?.includes("restart"));
 
     const upd = await rpc("tools/call", {
       name: "update_hud_preferences",
@@ -1086,6 +1090,10 @@ test("macOS and Windows HUD sources stay in sync with v1.3.0 features", () => {
   assert.match(macSwift, /petSkin/);
   assert.match(macSwift, /__setPetSkin/);
   assert.match(macSwift, /__setDemoOverdrive/);
+  assert.match(macSwift, /menuRestart/);
+  assert.match(macSwift, /content != selfPid/);
+  assert.match(macSwift, /rootConversationId/);
+  assert.match(macSwift, /120_000/);
   assert.match(appCs, /--bg-refresh-sec/);
   assert.match(mainCs, /pageSize\\":50/);
   assert.match(mainCs, /ContextMenuStrip/);
@@ -1096,6 +1104,10 @@ test("macOS and Windows HUD sources stay in sync with v1.3.0 features", () => {
   assert.match(mainCs, /__setPetSkin/);
   assert.match(mainCs, /__setDemoOverdrive/);
   assert.match(mainCs, /L\("设置", "Settings"\)/);
+  assert.match(mainCs, /RestartFromMenu/);
+  assert.match(mainCs, /raw != Environment\.ProcessId\.ToString/);
+  assert.match(mainCs, /rootConversationId/);
+  assert.match(mainCs, /120_000/);
   assert.match(mainCs, /CoreWebView2\.Navigate\(/);
   assert.match(mainCs, /TruncateNotifyText/);
 });

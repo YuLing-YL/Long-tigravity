@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const ACTIVE_TTL_MS = 10 * 60 * 1000;
+const ACTIVE_TTL_MS = 2 * 60 * 1000;
 const SESSION_RETENTION_MS = 60 * 60 * 1000;
 const MAX_SESSIONS = 40;
 

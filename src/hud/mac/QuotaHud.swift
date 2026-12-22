@@ -125,6 +125,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
 
   private var petState: String = "idle"
   private var activeRunCount: Int = 0
+  private var activeRunSource: String = "init"
 
   private var dragMonitor: Any?
   private var contextMenuMonitor: Any?
@@ -385,6 +386,12 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
 
   private func removePidFile() {
     guard !config.pidFilePath.isEmpty else { return }
+    let selfPid = String(ProcessInfo.processInfo.processIdentifier)
+    if let content = try? String(contentsOfFile: config.pidFilePath, encoding: .utf8)
+      .trimmingCharacters(in: .whitespacesAndNewlines),
+       !content.isEmpty, content != selfPid {
+      return
+    }
     try? FileManager.default.removeItem(atPath: config.pidFilePath)
   }
 
@@ -703,6 +710,10 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     diagItem.target = self
     menu.addItem(diagItem)
 
+    let restartItem = NSMenuItem(title: L("重启悬浮窗", "Restart HUD"), action: #selector(menuRestart), keyEquivalent: "")
+    restartItem.target = self
+    menu.addItem(restartItem)
+
     let closeItem = NSMenuItem(title: L("关闭悬浮窗", "Quit HUD"), action: #selector(menuClose), keyEquivalent: "")
     closeItem.target = self
     menu.addItem(closeItem)
@@ -788,7 +799,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
       "LowThreshold: \(lowThreshold)%",
       "Notifications: \(notificationsEnabled)",
       "Pinned: \(isPinned), Paused: \(isPaused)",
-      "PetState: \(petState), ActiveRuns: \(activeRunCount)",
+      "PetState: \(petState), ActiveRuns: \(activeRunCount) (source=\(activeRunSource))",
       "Fetcher: \(config.fetcherPath)",
       "ActivityFile: \(config.activityFilePath)",
       "StateFile: \(config.stateFilePath)",
@@ -823,6 +834,20 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
   @objc private func menuToggleDemoDead() {
     isDemoDead.toggle()
     pushDemoDeadState()
+  }
+
+  @objc private func menuRestart() {
+    writeDesiredOpen(true)
+    removePidFile()
+    let execPath = Bundle.main.executablePath ?? CommandLine.arguments.first ?? ""
+    if !execPath.isEmpty {
+      let proc = Process()
+      proc.executableURL = URL(fileURLWithPath: execPath)
+      proc.arguments = Array(CommandLine.arguments.dropFirst())
+      proc.environment = ProcessInfo.processInfo.environment
+      try? proc.run()
+    }
+    NSApp.terminate(nil)
   }
 
   @objc private func menuClose() {
@@ -1253,7 +1278,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     let activityFile = config.activityFilePath
 
     DispatchQueue.global(qos: .utility).async { [weak self] in
-      let count = HudController.checkActiveTaskCount(
+      let result = HudController.checkActiveTaskCount(
         envLsAddress: envLsAddress,
         envCsrfToken: envCsrfToken,
         activityFilePath: activityFile
@@ -1261,7 +1286,8 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         self.isPollingActivity = false
-        self.updatePetState(runningCount: count)
+        self.activeRunSource = result.source
+        self.updatePetState(runningCount: result.count)
       }
     }
   }
@@ -1270,16 +1296,25 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     envLsAddress: String,
     envCsrfToken: String,
     activityFilePath: String
-  ) -> Int {
+  ) -> (count: Int, source: String) {
     let fileState = readActivityFileState(activityFilePath)
     let lsAddress = !fileState.lsAddress.isEmpty ? fileState.lsAddress : envLsAddress
     let csrfToken = !fileState.csrfToken.isEmpty ? fileState.csrfToken : envCsrfToken
 
     if !lsAddress.isEmpty, !csrfToken.isEmpty,
        let lsCount = queryConversationService(lsAddress: lsAddress, csrfToken: csrfToken) {
-      return lsCount
+      return (lsCount, "ls")
     }
-    return fileState.activeCount
+    return (fileState.activeCount, "activity-file")
+  }
+
+  nonisolated private static func parseIsoDate(_ raw: String) -> Date? {
+    let frac = ISO8601DateFormatter()
+    frac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let d = frac.date(from: raw) { return d }
+    let plain = ISO8601DateFormatter()
+    plain.formatOptions = [.withInternetDateTime]
+    return plain.date(from: raw)
   }
 
   nonisolated private static func queryConversationService(lsAddress: String, csrfToken: String) -> Int? {
@@ -1317,15 +1352,28 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
       return nil
     }
 
-    var running = 0
+    let now = Date()
+    var runningRoots = Set<String>()
+    var fallbackIdx = 0
     for conv in conversations {
-      if let state = conv["state"] as? [String: Any],
-         let runState = state["runState"] as? String,
-         runState == "RUN_STATE_RUNNING" {
-        running += 1
+      guard let state = conv["state"] as? [String: Any],
+            let runState = state["runState"] as? String,
+            runState == "RUN_STATE_RUNNING" else {
+        continue
       }
+      if let updateStr = state["updateTime"] as? String,
+         let updated = parseIsoDate(updateStr),
+         now.timeIntervalSince(updated) > 300 {
+        continue
+      }
+      let metadata = conv["metadata"] as? [String: Any]
+      let rootId = (metadata?["rootConversationId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        ?? (conv["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        ?? "anon-\(fallbackIdx)"
+      fallbackIdx += 1
+      runningRoots.insert(rootId)
     }
-    return running
+    return runningRoots.count
   }
 
   nonisolated private static func readActivityFileState(_ activityFilePath: String) -> (activeCount: Int, lsAddress: String, csrfToken: String) {
@@ -1341,7 +1389,7 @@ final class HudController: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     if let active = json["active"] as? [String: Any] {
       let nowMs = Date().timeIntervalSince1970 * 1000.0
       for (_, val) in active {
-        if let ts = val as? Double, (nowMs - ts) < 600_000 {
+        if let ts = val as? Double, (nowMs - ts) < 120_000, (nowMs - ts) >= -60_000 {
           count += 1
         }
       }

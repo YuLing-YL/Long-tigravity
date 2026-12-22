@@ -86,6 +86,7 @@ public partial class MainWindow : Window
 
     private string _petState = "idle";
     private int _activeRunCount;
+    private string _activeRunSource = "init";
 
     private bool _wasPointerInside;
     private int _lastSentPointerX = -999;
@@ -770,6 +771,10 @@ public partial class MainWindow : Window
         diagItem.Click += (_, _) => CopyDiagnostics();
         menu.Items.Add(diagItem);
 
+        var restartItem = new System.Windows.Controls.MenuItem { Header = L("重启悬浮窗", "Restart HUD") };
+        restartItem.Click += (_, _) => RestartFromMenu();
+        menu.Items.Add(restartItem);
+
         var closeItem = new System.Windows.Controls.MenuItem { Header = L("关闭悬浮窗", "Quit HUD") };
         closeItem.Click += (_, _) => CloseFromMenu();
         menu.Items.Add(closeItem);
@@ -870,6 +875,10 @@ public partial class MainWindow : Window
         diagItem.Click += (_, _) => Dispatcher.BeginInvoke(CopyDiagnostics);
         menu.Items.Add(diagItem);
 
+        var restartItem = new Forms.ToolStripMenuItem(L("重启悬浮窗", "Restart HUD"));
+        restartItem.Click += (_, _) => Dispatcher.BeginInvoke(RestartFromMenu);
+        menu.Items.Add(restartItem);
+
         var closeItem = new Forms.ToolStripMenuItem(L("关闭悬浮窗", "Quit HUD"));
         closeItem.Click += (_, _) => Dispatcher.BeginInvoke(CloseFromMenu);
         menu.Items.Add(closeItem);
@@ -917,6 +926,36 @@ public partial class MainWindow : Window
         SavePrefs();
         PushHudState(loading: _isFetching, cooldownSec: 0);
         SyncVisibilityWithForeground();
+    }
+
+    private void RestartFromMenu()
+    {
+        WriteDesiredOpen(true);
+        RemovePidFile();
+        try
+        {
+            string? exePath = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exePath))
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = exePath,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                var args = Environment.GetCommandLineArgs();
+                for (int i = 1; i < args.Length; i++)
+                {
+                    psi.ArgumentList.Add(args[i]);
+                }
+                Process.Start(psi);
+            }
+        }
+        catch
+        {
+            // Ignore relaunch errors and still close cleanly
+        }
+        Close();
     }
 
     private void CloseFromMenu()
@@ -1008,7 +1047,8 @@ public partial class MainWindow : Window
         {
             string envLs = Environment.GetEnvironmentVariable("ANTIGRAVITY_LS_ADDRESS") ?? "";
             string envCsrf = Environment.GetEnvironmentVariable("ANTIGRAVITY_CSRF_TOKEN") ?? "";
-            int count = await CheckActiveTaskCountAsync(envLs, envCsrf, _config.ActivityFilePath);
+            var (count, source) = await CheckActiveTaskCountAsync(envLs, envCsrf, _config.ActivityFilePath);
+            _activeRunSource = source;
             UpdatePetState(count);
         }
         finally
@@ -1017,7 +1057,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private static async Task<int> CheckActiveTaskCountAsync(string envLs, string envCsrf, string activityPath)
+    private static async Task<(int Count, string Source)> CheckActiveTaskCountAsync(string envLs, string envCsrf, string activityPath)
     {
         var (fileActiveCount, fileLs, fileCsrf) = ReadActivityFileState(activityPath);
         string lsAddr = !string.IsNullOrWhiteSpace(fileLs) ? fileLs : envLs;
@@ -1026,9 +1066,9 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(lsAddr) && !string.IsNullOrWhiteSpace(csrf))
         {
             int? lsCount = await QueryConversationServiceAsync(lsAddr, csrf);
-            if (lsCount.HasValue) return lsCount.Value;
+            if (lsCount.HasValue) return (lsCount.Value, "ls");
         }
-        return fileActiveCount;
+        return (fileActiveCount, "activity-file");
     }
 
     private static async Task<int?> QueryConversationServiceAsync(string lsAddress, string csrfToken)
@@ -1052,18 +1092,44 @@ public partial class MainWindow : Window
                 return null;
             }
 
-            int running = 0;
+            var nowUtc = DateTimeOffset.UtcNow;
+            var runningRoots = new HashSet<string>(StringComparer.Ordinal);
+            int fallbackIdx = 0;
             foreach (var conv in convs.EnumerateArray())
             {
-                if (conv.TryGetProperty("state", out var state) &&
-                    state.ValueKind == JsonValueKind.Object &&
-                    state.TryGetProperty("runState", out var runState) &&
-                    runState.GetString() == "RUN_STATE_RUNNING")
+                if (!conv.TryGetProperty("state", out var state) ||
+                    state.ValueKind != JsonValueKind.Object ||
+                    !state.TryGetProperty("runState", out var runState) ||
+                    runState.GetString() != "RUN_STATE_RUNNING")
                 {
-                    running++;
+                    continue;
                 }
+
+                if (state.TryGetProperty("updateTime", out var updEl) &&
+                    updEl.ValueKind == JsonValueKind.String &&
+                    DateTimeOffset.TryParse(updEl.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var updUtc) &&
+                    (nowUtc - updUtc).TotalSeconds > 300)
+                {
+                    continue;
+                }
+
+                string? rootId = null;
+                if (conv.TryGetProperty("metadata", out var meta) &&
+                    meta.ValueKind == JsonValueKind.Object &&
+                    meta.TryGetProperty("rootConversationId", out var rootEl) &&
+                    rootEl.ValueKind == JsonValueKind.String)
+                {
+                    rootId = rootEl.GetString();
+                }
+                if (string.IsNullOrEmpty(rootId) &&
+                    conv.TryGetProperty("id", out var idEl) &&
+                    idEl.ValueKind == JsonValueKind.String)
+                {
+                    rootId = idEl.GetString();
+                }
+                runningRoots.Add(string.IsNullOrEmpty(rootId) ? $"anon-{fallbackIdx++}" : rootId);
             }
-            return running;
+            return runningRoots.Count;
         }
         catch
         {
@@ -1094,7 +1160,7 @@ public partial class MainWindow : Window
                 {
                     if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetDouble(out double ts))
                     {
-                        if ((nowMs - ts) < 600_000) count++;
+                        if ((nowMs - ts) < 120_000 && (nowMs - ts) >= -60_000) count++;
                     }
                 }
             }
@@ -1301,7 +1367,7 @@ public partial class MainWindow : Window
                 $"LowThreshold: {_lowThreshold}%",
                 $"Notifications: {_notificationsEnabled}",
                 $"Pinned: {_isPinned}, Paused: {_isPaused}",
-                $"PetState: {_petState}, ActiveRuns: {_activeRunCount}",
+                $"PetState: {_petState}, ActiveRuns: {_activeRunCount} (source={_activeRunSource})",
                 $"Fetcher: {_config.FetcherPath}",
                 $"ActivityFile: {_config.ActivityFilePath}",
                 $"StateFile: {_config.StateFilePath}",
@@ -1505,7 +1571,15 @@ public partial class MainWindow : Window
         if (string.IsNullOrEmpty(_config.PidFilePath)) return;
         try
         {
-            if (File.Exists(_config.PidFilePath)) File.Delete(_config.PidFilePath);
+            if (File.Exists(_config.PidFilePath))
+            {
+                string raw = File.ReadAllText(_config.PidFilePath, Encoding.UTF8).Trim();
+                if (!string.IsNullOrEmpty(raw) && raw != Environment.ProcessId.ToString(CultureInfo.InvariantCulture))
+                {
+                    return;
+                }
+                File.Delete(_config.PidFilePath);
+            }
         }
         catch { }
     }
