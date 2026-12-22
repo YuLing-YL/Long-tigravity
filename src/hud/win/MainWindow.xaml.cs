@@ -396,17 +396,17 @@ public partial class MainWindow : Window
                 PushPetState();
             };
 
-            string html;
             if (!string.IsNullOrEmpty(_config.HtmlPath) && File.Exists(_config.HtmlPath))
             {
-                html = await File.ReadAllTextAsync(_config.HtmlPath, Encoding.UTF8);
+                // Navigate via file URI to avoid WebView2 NavigateToString's 2 MiB limit (e.g. PNG fallback without ffmpeg)
+                var fileUri = new Uri(Path.GetFullPath(_config.HtmlPath)).AbsoluteUri;
+                WebView.CoreWebView2.Navigate(fileUri);
             }
             else
             {
-                html = "<html><body style='font-family:Segoe UI,sans-serif;padding:12px;background:rgba(24,24,28,.9);color:#fff;border-radius:12px'>未找到 hud.html，请先运行 npm run build</body></html>";
+                string html = "<html><body style='font-family:Segoe UI,sans-serif;padding:12px;background:rgba(24,24,28,.9);color:#fff;border-radius:12px'>未找到 hud.html，请先运行 npm run build</body></html>";
+                WebView.NavigateToString(html);
             }
-
-            WebView.NavigateToString(html);
         }
         catch (Exception ex)
         {

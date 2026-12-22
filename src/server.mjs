@@ -26,7 +26,7 @@ import {
 } from "./quota-provider.mjs";
 
 export const APP_URI = "ui://long-tigravity/app.html";
-const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.3.0";
+const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.3.1";
 
 const execFileAsync = promisify(execFile);
 

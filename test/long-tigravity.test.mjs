@@ -98,7 +98,7 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.equal(mcpConfig.mcpServers.quota.env?.QUOTA_SNAPSHOT_CACHE_FILE, "${PLUGIN_DATA}/last-snapshot.json");
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
   assert.equal(manifest.version, pkg.version);
-  assert.equal(manifest.version, "1.3.0");
+  assert.equal(manifest.version, "1.3.1");
 
   const hooksPath = path.join(pluginDir, "hooks.json");
   assert.ok(fs.existsSync(hooksPath), "Safe PreInvocation/Stop hooks.json must exist");
@@ -223,7 +223,12 @@ test("Long-tigravity plugin manifest, safe hooks, mcp_config, and HUD assets con
   assert.doesNotMatch(hudHtml, /hud-controls/);
   assert.doesNotMatch(hudHtml, /hud-pet-bubble/);
   assert.equal((hudHtml.match(/class="hud-gauge /g) || []).length, 4);
-  assert.ok(Buffer.byteLength(hudHtml, "utf8") < 3 * 1024 * 1024);
+  const hasPngFallback = hudHtml.includes("data:image/png;base64,");
+  const maxHudBytes = hasPngFallback ? 6 * 1024 * 1024 : 2 * 1024 * 1024;
+  assert.ok(
+    Buffer.byteLength(hudHtml, "utf8") < maxHudBytes,
+    `hud.html exceeded ${maxHudBytes} bytes (hasPngFallback=${hasPngFallback}, actual=${Buffer.byteLength(hudHtml, "utf8")})`,
+  );
 
   const skillCheck = fs.readFileSync(path.join(pluginDir, "skills", "check-quota", "SKILL.md"), "utf8");
   assert.match(skillCheck, /long-tigravity_quota/);
@@ -1046,7 +1051,7 @@ test("activity-hook records sessions metadata and MCP server exposes get_quota_s
       capabilities: {},
       clientInfo: { name: "test", version: "1.0.0" },
     });
-    assert.equal(init.serverInfo.version, "1.3.0");
+    assert.equal(init.serverInfo.version, "1.3.1");
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} })}\n`);
 
     const list = await rpc("tools/list");
@@ -1091,5 +1096,6 @@ test("macOS and Windows HUD sources stay in sync with v1.3.0 features", () => {
   assert.match(mainCs, /__setPetSkin/);
   assert.match(mainCs, /__setDemoOverdrive/);
   assert.match(mainCs, /L\("设置", "Settings"\)/);
+  assert.match(mainCs, /CoreWebView2\.Navigate\(/);
   assert.match(mainCs, /TruncateNotifyText/);
 });
